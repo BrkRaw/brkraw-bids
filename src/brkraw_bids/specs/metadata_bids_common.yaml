@@ -1,0 +1,108 @@
+__meta__:
+  name: "metadata_bids_common"
+  version: "0.1.0"
+  description: "BIDS sidecar fields shared by anat, dwi and func (Bruker ParaVision 360)."
+  category: "metadata_spec"
+  transforms_source: "../transforms/bids.py"
+
+# Rules for every field: times in seconds (ParaVision stores ms), angles in
+# degrees, field strength in Tesla. A value that cannot be derived with
+# certainty is None (the field is omitted by the consumer), never guessed.
+
+# Constant. VisuManufacturer is "Bruker BioSpin MRI GmbH".
+Manufacturer:
+  const: "Bruker"
+
+# visu_pars VisuStation (JCAMP string, brackets removed).
+ManufacturersModelName:
+  sources:
+    - {file: visu_pars, key: VisuStation}
+  transform: strip_bruker_string
+
+# visu_pars VisuSystemOrderNumber (JCAMP string).
+DeviceSerialNumber:
+  sources:
+    - {file: visu_pars, key: VisuSystemOrderNumber}
+  transform: strip_bruker_string
+
+# visu_pars VisuAcqSoftwareVersion, e.g. "PV-360.1.1".
+SoftwareVersions:
+  sources:
+    - {file: visu_pars, key: VisuAcqSoftwareVersion}
+  transform: strip_bruker_string
+
+# visu_pars VisuAcqImagingFrequency (MHz) / 42.577478 MHz/T, snapped to the
+# nearest nominal field (4.7 ... 21.1 T) within 2 %, else rounded to 0.1 T.
+MagneticFieldStrength:
+  sources:
+    - {file: visu_pars, key: VisuAcqImagingFrequency}
+  transform: field_strength_tesla
+
+# visu_pars VisuCoilReceiveName; omitted when absent.
+ReceiveCoilName:
+  sources:
+    - {file: visu_pars, key: VisuCoilReceiveName}
+  transform: coil_name
+
+# visu_pars VisuInstitution.
+InstitutionName:
+  sources:
+    - {file: visu_pars, key: VisuInstitution}
+  transform: strip_bruker_string
+
+# visu_pars VisuAcquisitionProtocol, fallback acqp ACQ_protocol_name.
+SequenceName:
+  sources:
+    - {file: visu_pars, key: VisuAcquisitionProtocol}
+    - {file: acqp, key: ACQ_protocol_name}
+  transform: strip_bruker_string
+
+# acqp PULPROG without brackets and ".ppg".
+PulseSequenceDetails:
+  sources:
+    - {file: acqp, key: PULPROG}
+  transform: pulprog_name
+
+# ScanningSequence, SequenceVariant, MultibandAccelerationFactor,
+# SliceEncodingDirection and PhaseEncodingDirection are NOT written in this
+# version (DICOM codes are not derivable reliably; direction signs are not
+# verified on data yet).
+
+# visu_pars VisuAcqEchoTime (ms -> s; several echoes stay a list). NEVER
+# PVM_EchoTime: on PV360 EPI/DtiEpi/RARE it holds the echo spacing.
+EchoTime:
+  sources:
+    - {file: visu_pars, key: VisuAcqEchoTime}
+  transform: ms_to_s
+
+# visu_pars VisuAcqRepetitionTime (ms -> s, first element).
+RepetitionTime:
+  sources:
+    - {file: visu_pars, key: VisuAcqRepetitionTime}
+  transform: ms_to_s_first
+
+# visu_pars VisuAcqFlipAngle (degrees, as stored, first element).
+FlipAngle:
+  sources:
+    - {file: visu_pars, key: VisuAcqFlipAngle}
+  transform: first_float
+
+# visu_pars VisuAcqInversionTime (ms -> s), only when present and > 0.
+InversionTime:
+  sources:
+    - {file: visu_pars, key: VisuAcqInversionTime}
+  transform: ms_to_s_positive
+
+# visu_pars VisuAcqPartialFourier: product of the elements as reduction
+# factor, written as the fraction acquired (1.6 -> 0.625); omitted when all 1.
+PartialFourier:
+  sources:
+    - {file: visu_pars, key: VisuAcqPartialFourier}
+  transform: partial_fourier_fraction
+
+# method PVM_EncPpi phase element (index 1) when > 1; omitted when 1.
+# ACQ_phase_factor is NOT the acceleration.
+ParallelReductionFactorInPlane:
+  sources:
+    - {file: method, key: PVM_EncPpi}
+  transform: parallel_factor_in_plane

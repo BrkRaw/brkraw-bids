@@ -1,0 +1,15 @@
+__meta__:
+  name: "metadata_bids_anat"
+  version: "0.1.0"
+  description: "BIDS sidecar fields for anatomical scans (RARE, FLASH, MSME, MGE ...)."
+  category: "metadata_spec"
+  transforms_source: "../transforms/bids.py"
+  include: "metadata_bids_common.yaml"
+
+# visu_pars VisuCoreDim (fallback acqp ACQ_dim): 2 -> "2D", 3 -> "3D".
+# EchoTrainLength is not a BIDS field and is not written.
+MRAcquisitionType:
+  sources:
+    - {file: visu_pars, key: VisuCoreDim}
+    - {file: acqp, key: ACQ_dim}
+  transform: acquisition_type

@@ -1,0 +1,36 @@
+[project]
+name = "brkraw-bids"
+version = "0.1.0a1"
+description = "BIDS metadata and rules plugin for brkraw"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "brkraw>=0.6.1rc5,<0.7",
+    "pyyaml",
+    "bidsschematools>=1.0,<3",
+    "bids-validator-deno>=3.1,<4",
+]
+
+[project.entry-points."brkraw.cli"]
+bids = "brkraw_bids.cli:register"
+
+[project.entry-points."brkraw.converter_hook"]
+bids = "brkraw_bids.hook:HOOK"
+
+[dependency-groups]
+dev = ["pytest"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/brkraw_bids"]
+
+[tool.uv.sources]
+brkraw = { git = "https://github.com/BrkRaw/brkraw", branch = "release/0.6.1" }
+
+[tool.pytest.ini_options]
+markers = [
+    "realvalidator: runs the real bids-validator-deno",
+]

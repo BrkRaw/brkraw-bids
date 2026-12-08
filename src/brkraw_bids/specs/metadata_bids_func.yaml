@@ -1,0 +1,76 @@
+__meta__:
+  name: "metadata_bids_func"
+  version: "0.1.0"
+  description: "BIDS sidecar fields for BOLD fMRI (EPI, PVM_NRepetitions > 1)."
+  category: "metadata_spec"
+  transforms_source: "../transforms/bids.py"
+  include: "metadata_bids_common.yaml"
+
+# VolumeTiming and AcquisitionDuration are never written (RepetitionTime is
+# used; they are exclusive in BIDS). SliceTiming is ON HOLD (Director decision
+# 2026-11-23) and is not written.
+
+# TaskName is NOT a spec field: the remapper cannot read context map values
+# (the input shorthand `$bids.task` is rejected by the spec schema). It is
+# written by the converter's context map (`sidecar: {TaskName: {from:
+# bids.task}}`), omitted when empty; the `task_name` transform is kept for that
+# use.
+
+# visu_pars VisuCoreDim (fallback acqp ACQ_dim): 2 -> "2D", 3 -> "3D".
+MRAcquisitionType:
+  sources:
+    - {file: visu_pars, key: VisuCoreDim}
+    - {file: acqp, key: ACQ_dim}
+  transform: acquisition_type
+
+# method PVM_DummyScans; written also when 0.
+NumberOfVolumesDiscardedByScanner:
+  sources:
+    - {file: method, key: PVM_DummyScans}
+  transform: dummy_scans
+
+# method PVM_EpiNShots.
+NumberShots:
+  sources:
+    - {file: method, key: PVM_EpiNShots}
+  transform: number_of_shots
+
+# seconds = PVM_EpiEchoSpacing (ms) / 1000 / PVM_EncPpi phase element /
+# PVM_EpiNShots. Omitted when PVM_EpiEchoSpacing is absent.
+EffectiveEchoSpacing:
+  inputs:
+    echo_spacing:
+      sources:
+        - {file: method, key: PVM_EpiEchoSpacing}
+    ppi:
+      sources:
+        - {file: method, key: PVM_EncPpi}
+    nshots:
+      sources:
+        - {file: method, key: PVM_EpiNShots}
+  transform: effective_echo_spacing
+
+# seconds = EffectiveEchoSpacing * (matrix size along the phase axis - 1);
+# phase axis = index of "phase_enc" in visu_pars VisuAcqGradEncoding, applied
+# to VisuCoreSize (fallback method PVM_Matrix).
+TotalReadoutTime:
+  inputs:
+    echo_spacing:
+      sources:
+        - {file: method, key: PVM_EpiEchoSpacing}
+    ppi:
+      sources:
+        - {file: method, key: PVM_EncPpi}
+    nshots:
+      sources:
+        - {file: method, key: PVM_EpiNShots}
+    grad_encoding:
+      sources:
+        - {file: visu_pars, key: VisuAcqGradEncoding}
+    core_size:
+      sources:
+        - {file: visu_pars, key: VisuCoreSize}
+    matrix:
+      sources:
+        - {file: method, key: PVM_Matrix}
+  transform: total_readout_time

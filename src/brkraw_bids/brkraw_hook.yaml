@@ -1,0 +1,11 @@
+# brkraw-bids hook manifest: BIDS metadata specs, selection rules, transforms.
+specs:
+  - specs/metadata_bids_common.yaml
+  - specs/metadata_bids_anat.yaml
+  - specs/metadata_bids_dwi.yaml
+  - specs/metadata_bids_func.yaml
+  - specs/metadata_bids_mrs.yaml
+rules:
+  - rules/bids.yaml
+transforms:
+  - transforms/bids.py

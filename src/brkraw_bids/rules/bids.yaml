@@ -1,0 +1,172 @@
+# Rules choose metadata specs per scan, ordered by priority (ascending), the last
+# matching replace entry winning. Each BIDS rule appears twice: a base entry at -50
+# (beats the brkraw default rule at -100, loses to hook rules at 0) and an overlay
+# entry at 100 that puts the BIDS fields on top of whatever base was chosen. Inside
+# each group the general anat rule comes first and the dwi and func rules follow;
+# each rule is also exclusive on its own.
+metadata_spec:
+  - name: "bids-anat"
+    description: "Anatomical scans: any 2D/3D image that is not diffusion or BOLD EPI."
+    when:
+      dim:
+        sources:
+          - {file: acqp, key: ACQ_dim}
+      method:
+        sources:
+          - {file: method, key: Method}
+        transform: method_name
+      diff_dir:
+        sources:
+          - {file: method, key: PVM_DwNDiffDir}
+      nrep:
+        sources:
+          - {file: method, key: PVM_NRepetitions}
+      encspec:
+        sources:
+          - {file: method, key: PVM_EncSpectroscopy}
+    if:
+      all:
+        - {ge: ["$dim", 2]}
+        - not: {eq: ["$encspec", "Yes"]}
+        - not: {gt: ["$diff_dir", 0]}
+        - not:
+            all:
+              - {eq: ["$method", "EPI"]}
+              - {gt: ["$nrep", 1]}
+    use: "metadata_bids_anat"
+    priority: -50
+
+  - name: "bids-dwi"
+    description: "Diffusion scans (DtiEpi, DtiStandard): PVM_DwNDiffDir > 0."
+    when:
+      diff_dir:
+        sources:
+          - {file: method, key: PVM_DwNDiffDir}
+    if:
+      gt: ["$diff_dir", 0]
+    use: "metadata_bids_dwi"
+    priority: -50
+
+  - name: "bids-func"
+    description: "BOLD fMRI: method EPI (not DtiEpi) with PVM_NRepetitions > 1."
+    when:
+      method:
+        sources:
+          - {file: method, key: Method}
+        transform: method_name
+      nrep:
+        sources:
+          - {file: method, key: PVM_NRepetitions}
+      diff_dir:
+        sources:
+          - {file: method, key: PVM_DwNDiffDir}
+    if:
+      all:
+        - {eq: ["$method", "EPI"]}
+        - {gt: ["$nrep", 1]}
+        - not: {gt: ["$diff_dir", 0]}
+    use: "metadata_bids_func"
+    priority: -50
+
+  - name: "bids-mrs"
+    description: "Single-voxel MRS: method PRESS, STEAM or SLASER with PVM_EncSpectroscopy Yes."
+    when:
+      method:
+        sources:
+          - {file: method, key: Method}
+      encspec:
+        sources:
+          - {file: method, key: PVM_EncSpectroscopy}
+    if:
+      all:
+        - {regex: ["$method", "(?i)PRESS|STEAM|SLASER"]}
+        - {eq: ["$encspec", "Yes"]}
+    use: "metadata_bids_mrs"
+    priority: -50
+
+  - name: "bids-anat-overlay"
+    description: "Overlay of Anatomical scans: any 2D/3D image that is not diffusion or BOLD EPI."
+    when:
+      dim:
+        sources:
+          - {file: acqp, key: ACQ_dim}
+      method:
+        sources:
+          - {file: method, key: Method}
+        transform: method_name
+      diff_dir:
+        sources:
+          - {file: method, key: PVM_DwNDiffDir}
+      nrep:
+        sources:
+          - {file: method, key: PVM_NRepetitions}
+      encspec:
+        sources:
+          - {file: method, key: PVM_EncSpectroscopy}
+    if:
+      all:
+        - {ge: ["$dim", 2]}
+        - not: {eq: ["$encspec", "Yes"]}
+        - not: {gt: ["$diff_dir", 0]}
+        - not:
+            all:
+              - {eq: ["$method", "EPI"]}
+              - {gt: ["$nrep", 1]}
+    use: "metadata_bids_anat"
+    mode: overlay
+    sidecar: only
+    priority: 100
+
+  - name: "bids-dwi-overlay"
+    description: "Overlay of Diffusion scans (DtiEpi, DtiStandard): PVM_DwNDiffDir > 0."
+    when:
+      diff_dir:
+        sources:
+          - {file: method, key: PVM_DwNDiffDir}
+    if:
+      gt: ["$diff_dir", 0]
+    use: "metadata_bids_dwi"
+    mode: overlay
+    sidecar: only
+    priority: 100
+
+  - name: "bids-func-overlay"
+    description: "Overlay of BOLD fMRI: method EPI (not DtiEpi) with PVM_NRepetitions > 1."
+    when:
+      method:
+        sources:
+          - {file: method, key: Method}
+        transform: method_name
+      nrep:
+        sources:
+          - {file: method, key: PVM_NRepetitions}
+      diff_dir:
+        sources:
+          - {file: method, key: PVM_DwNDiffDir}
+    if:
+      all:
+        - {eq: ["$method", "EPI"]}
+        - {gt: ["$nrep", 1]}
+        - not: {gt: ["$diff_dir", 0]}
+    use: "metadata_bids_func"
+    mode: overlay
+    sidecar: only
+    priority: 100
+
+  - name: "bids-mrs-overlay"
+    description: "Overlay of single-voxel MRS: method PRESS, STEAM or SLASER with PVM_EncSpectroscopy Yes."
+    when:
+      method:
+        sources:
+          - {file: method, key: Method}
+      encspec:
+        sources:
+          - {file: method, key: PVM_EncSpectroscopy}
+    if:
+      all:
+        - {regex: ["$method", "(?i)PRESS|STEAM|SLASER"]}
+        - {eq: ["$encspec", "Yes"]}
+    use: "metadata_bids_mrs"
+    mode: overlay
+    sidecar: only
+    priority: 100

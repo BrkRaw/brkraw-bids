@@ -1,0 +1,104 @@
+__meta__:
+  name: "metadata_bids_mrs"
+  version: "0.1.0"
+  description: "BIDS sidecar fields for single-voxel MRS (PRESS, STEAM, SLASER)."
+  category: "metadata_spec"
+  transforms_source: "../transforms/bids.py"
+  include: "metadata_bids_common.yaml"
+
+# Source parameters follow brkraw-mrs's own spec (copied names, no import).
+# Units: seconds for times, Hz for the spectral width, MHz for the frequency.
+
+# acqp NUCLEUS (e.g. <1H>).
+ResonantNucleus:
+  sources:
+    - {file: acqp, key: NUCLEUS}
+  transform: resonant_nucleus
+
+# acqp BF1 (MHz).
+SpectrometerFrequency:
+  sources:
+    - {file: acqp, key: BF1}
+  transform: positive_float_first
+
+# method PVM_SpecSWH (Hz), fallbacks PVM_NavSWh, PVM_EffSWh.
+SpectralWidth:
+  sources:
+    - {file: method, key: PVM_SpecSWH}
+    - {file: method, key: PVM_NavSWh}
+    - {file: method, key: PVM_EffSWh}
+  transform: positive_float_first
+
+# method PVM_EchoTime (ms -> s). MRS has no visu_pars echo time.
+EchoTime:
+  sources:
+    - {file: method, key: PVM_EchoTime}
+  transform: ms_to_s_first
+
+# method PVM_RepetitionTime (ms -> s).
+RepetitionTime:
+  sources:
+    - {file: method, key: PVM_RepetitionTime}
+  transform: ms_to_s_positive
+
+# method PVM_SpecMatrix (first element) minus the pre-echo points the converter removes:
+# method PVM_DigShift when present, else floor of acqp ACQ_RxFilterInfo[0][0] when > 0.
+NumberOfSpectralPoints:
+  inputs:
+    matrix:
+      sources:
+        - {file: method, key: PVM_SpecMatrix}
+    dig_shift:
+      sources:
+        - {file: method, key: PVM_DigShift}
+    rx_filter:
+      sources:
+        - {file: acqp, key: ACQ_RxFilterInfo}
+  transform: spectral_points
+
+# method PVM_NAverages.
+NumberOfTransients:
+  sources:
+    - {file: method, key: PVM_NAverages}
+  transform: positive_int_first
+
+# acqp ACQ_flip_angle (degrees).
+FlipAngle:
+  sources:
+    - {file: acqp, key: ACQ_flip_angle}
+  transform: positive_float_first
+
+# method StTM (ms -> s), written for STEAM only.
+MixingTime:
+  inputs:
+    method:
+      sources:
+        - {file: method, key: Method}
+    mixing_time:
+      sources:
+        - {file: method, key: StTM}
+  transform: steam_mixing_time
+
+# method PVM_WsMode (not None) and PVM_WsOnOff (On); false when PVM_WsMode is None;
+# omitted when PVM_WsMode is absent.
+WaterSuppression:
+  inputs:
+    mode:
+      sources:
+        - {file: method, key: PVM_WsMode}
+    onoff:
+      sources:
+        - {file: method, key: PVM_WsOnOff}
+  transform: water_suppression
+
+# method PVM_VoxArrSize (mm).
+AcquisitionVoxelSize:
+  sources:
+    - {file: method, key: PVM_VoxArrSize}
+  transform: voxel_size_mm
+
+# method Method (PRESS, STEAM, SLASER).
+PulseSequenceType:
+  sources:
+    - {file: method, key: Method}
+  transform: method_name
