@@ -1,8 +1,8 @@
 # Release notes
 
-## 0.1.0a1 (unreleased)
+## 0.1.0rc1 (unreleased)
 
-First alpha.
+First published prerelease (TestPyPI before 0.1.0).
 
 - Embedded MRS water reference: an `mrsref` row with the same Source, ScanID
   and RecoID as an `svs` row writes the reference stored in the scan (sidecar
@@ -10,7 +10,7 @@ First alpha.
   preflight as incomplete. The NIfTI-MRS header extension of each MRS file
   carries `SourceDataSHA256` (written by brkraw-mrs 0.3.0rc3), a hash of the
   source samples, for comparing files by hand. brkraw-bids needs
-  `brkraw>=0.6.1rc5`.
+  `brkraw>=0.6.1`.
 - `brkraw bids helper`: create a datasheet from a raw dataset root, or append
   new scans to an existing one (existing lines are kept; rows whose source
   vanished get a `source missing` note). Supports `--entities`, `--overwrite`,
