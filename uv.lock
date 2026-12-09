@@ -52,8 +52,8 @@ wheels = [
 
 [[package]]
 name = "brkraw"
-version = "0.6.1rc5"
-source = { git = "https://github.com/BrkRaw/brkraw?branch=release%2F0.6.1#bfc55553ae51eb004128852e56494a866eb342fb" }
+version = "0.6.1"
+source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jsonschema" },
     { name = "nibabel" },
@@ -62,10 +62,14 @@ dependencies = [
     { name = "pyyaml" },
     { name = "typing-extensions" },
 ]
+sdist = { url = "https://files.pythonhosted.org/packages/ec/c1/b76bcc45a69be1ca13230f998a5480685896b3039a6c8ec5d19d30bb7fae/brkraw-0.6.1.tar.gz", hash = "sha256:e6ac76cf63ea642ed802fd92108ca178944322acc61e6d36d10a9d9f1a2e9fc8", size = 1583459, upload-time = "2026-12-08T12:12:17.271Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f9/8e/eaa207778aa75902ae714c598cdc4cc24fd1c90f186feb077708e42eae0b/brkraw-0.6.1-py3-none-any.whl", hash = "sha256:0ff55f5df8befb09e69cb8eca0e3bc6cbaeed6ba8decb88eec8cd9498103e151", size = 234116, upload-time = "2026-12-08T12:12:15.673Z" },
+]
 
 [[package]]
 name = "brkraw-bids"
-version = "0.1.0a1"
+version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "bids-validator-deno" },
@@ -83,7 +87,7 @@ dev = [
 requires-dist = [
     { name = "bids-validator-deno", specifier = ">=3.1,<4" },
     { name = "bidsschematools", specifier = ">=1.0,<3" },
-    { name = "brkraw", git = "https://github.com/BrkRaw/brkraw?branch=release%2F0.6.1" },
+    { name = "brkraw", specifier = ">=0.6.1,<0.7" },
     { name = "pyyaml" },
 ]
 

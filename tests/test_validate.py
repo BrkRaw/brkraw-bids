@@ -30,13 +30,21 @@ def run(argv):
 @pytest.fixture
 def fake(tmp_path, monkeypatch):
     def make(report, code=0):
-        exe = tmp_path / "bids-validator-deno"
+        script = tmp_path / "fake_validator.py"
         argsfile = tmp_path / "args.txt"
-        exe.write_text(
-            f"#!{sys.executable}\nimport sys\n"
+        script.write_text(
+            "import sys\n"
             f"open({str(argsfile)!r}, 'w').write(' '.join(sys.argv[1:]))\n"
             f"print({json.dumps(json.dumps(report))})\nsys.exit({code})\n")
-        exe.chmod(0o755)
+        if sys.platform == "win32":
+            exe = tmp_path / "bids-validator-deno.cmd"
+            exe.write_text(
+                f'@"{sys.executable}" "{script}" %*\r\n'
+                "@exit /b %ERRORLEVEL%\r\n")
+        else:
+            exe = tmp_path / "bids-validator-deno"
+            exe.write_text(f"#!{sys.executable}\n" + script.read_text())
+            exe.chmod(0o755)
         monkeypatch.setattr(V, "find_validator", lambda: str(exe))
         return argsfile
     return make
