@@ -1,8 +1,8 @@
 # Release notes
 
-## 0.1.0rc1 (unreleased)
+## 0.1.0 (2026-12-09)
 
-First published prerelease (TestPyPI before 0.1.0).
+First final release on PyPI. It carries the full 0.1.0rc1 content below.
 
 - Embedded MRS water reference: an `mrsref` row with the same Source, ScanID
   and RecoID as an `svs` row writes the reference stored in the scan (sidecar
