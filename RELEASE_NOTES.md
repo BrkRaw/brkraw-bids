@@ -1,5 +1,32 @@
 # Release notes
 
+## 0.1.1
+
+- Session-folder discovery: a child folder of `RAW_ROOT` that does not load as a
+  study is searched for loadable folders and `.zip`/`.pvdatasets` archives.
+  `Source` is the path relative to `RAW_ROOT` including the archive name, for
+  example `<session>/<session>.zip`. `brkraw bids helper --depth N` sets how
+  many levels are searched (default 1; 0 is the 0.1.0 behaviour). `helper`
+  discovers sources with this rule and `convert` resolves `Source` under
+  `RAW_ROOT`; `contextmap` names its map file from `Source` only. Append mode keeps
+  existing lines byte for byte; a source whose top folder is present but empty
+  (disconnected dataset) is not marked `source missing`. Hidden names are
+  skipped.
+- `convert` refuses a non-writable output folder in the plan, with
+  `output folder <path> is not writable ...; nothing was written` and exit
+  code 1, before anything is written (before: an uncaught `PermissionError`).
+- `convert` with `--existing skip`: adding a row of an existing `Source` (new
+  scan or session label) no longer marks the existing outputs of that source
+  `changed`. Outputs of 0.1.0 state stay `unchanged`.
+- `convert --sidecar-only` records its outputs as image-absent; a later normal
+  run writes the image.
+- `convert`: a converting row over absent raw content is an error of the run
+  (`N converting row(s) have absent raw content; nothing was written`, exit
+  code 2, nothing written); with `--dry-run` it is a warning. Rows with
+  `Convert=no`, unchanged outputs and skipped changes are not looked at.
+- `check` messages report the physical file line of a row; a quoted newline in
+  a cell no longer shifts later row numbers.
+
 ## 0.1.0 (2026-12-09)
 
 First final release on PyPI. It carries the full 0.1.0rc1 content below.

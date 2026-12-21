@@ -29,11 +29,12 @@ from .mrs import MISSING_HOOK_MESSAGE, mrs_hook_installed, scan_datatype_error, 
 from .plan import STATE_RELPATH, STATE_VERSION, Plan, PlanItem, PlannedOutput, load_state, make_plan
 from .schema import BidsSchema, apply_overlays, load_bids_schema
 
-__all__ = ["ContextMapMismatch", "ConvertResult", "IncompleteError", "convert", "planned_sidecar",
-           "spec_version"]
+__all__ = ["ContextMapMismatch", "ConvertResult", "IncompleteError", "RawContentError", "convert",
+           "planned_sidecar", "spec_version"]
 
 SPECS_DIR = Path(__file__).parent / "specs"
 STATE_DIR = ".brkraw-bids"
+HASH_FORMAT = 2  # no key = 0.1.0 whole-Source map hash; 2 = per-scan map hash
 REPORT_RELPATH = ".brkraw-bids/report.json"
 REPORT_VERSION = 1
 CODE_RELDIR = "code/brkraw-bids"
@@ -283,9 +284,13 @@ def _prepare_maps(run: "_Run", sheet: Datasheet, raw: Path, workdir: Path,
     run.generated = [fallback_path] + map_paths + spec_paths
     run.fallback_path = fallback_path
     fallback_hash = _file_hash(fallback_path)
+    run.maps = maps
+    include_hashes = [_file_hash(Path(p)) for p in includes]
+    run.shared_hash = _digest(fallback_hash, *include_hashes)
     for source, cmap in maps.items():
-        run.source_hash[source] = _digest(_without_include(cmap), fallback_hash,
-                                          *[_file_hash(Path(p)) for p in includes])
+        # 0.1.0 state records hold this whole-source fingerprint (no hash_format key)
+        run.legacy_source_hash[source] = _digest(_without_include(cmap), fallback_hash, *include_hashes)
+        run.source_hash[source] = _digest(_without_include(cmap), run.shared_hash)
     for datatype, spec in specs.items():
         transforms = [_file_hash(Path(t)) for t in (spec["__meta__"].get("transforms_source") or [])]
         run.datatype_hash[datatype] = _digest(spec, *transforms)
@@ -316,11 +321,59 @@ def _without_include(cmap: Dict[str, Any]) -> Dict[str, Any]:
     return {**cmap, "__meta__": meta}
 
 
-def _context_hash(run: "_Run", row: Row, kind: str) -> str:
-    """Fingerprint of the generated map (with its included files) and spec behind an output."""
+def _scan_view(cmap: Dict[str, Any], scan_id: Any) -> Dict[str, Any]:
+    """The part of a generated map that can apply to one scan.
+
+    Items of other scans (``when: {ScanID: ...}``) are left out, and so are fields with no
+    item left, so a row added for another scan of the same Source does not change the view
+    of this scan.
+    """
+    def keep(item: Any) -> bool:
+        when = item.get("when") if isinstance(item, dict) else None
+        return not when or when.get("ScanID") == scan_id
+
+    view: Dict[str, Any] = {}
+    for name, value in _without_include(cmap).items():
+        if name in ("bids", "sidecar") and isinstance(value, dict):
+            fields = {f: [i for i in items if keep(i)] for f, items in value.items()}
+            view[name] = {f: items for f, items in fields.items() if items}
+        elif name == "convert" and isinstance(value, list):
+            view[name] = [i for i in value if keep(i)]
+        else:
+            view[name] = value
+    return view
+
+
+def _row_source_hash(run: "_Run", row: Row) -> str:
+    """Fingerprint of the generated map (with its included files) as it applies to the row's scan."""
+    key = (row.key[0], row.key[1])
+    if key not in run.row_source_hash:
+        cmap = run.maps.get(row.key[0])
+        if cmap is None:
+            run.row_source_hash[key] = run.source_hash.get(row.key[0], "")
+        else:
+            scan_id = int(row.key[1]) if row.key[1].isdigit() else row.key[1]
+            run.row_source_hash[key] = _digest(_scan_view(cmap, scan_id), run.shared_hash)
+    return run.row_source_hash[key]
+
+
+def _legacy_context_hash(run: "_Run", row: Row, kind: str) -> str:
+    """The 0.1.0 fingerprint (whole Source map), to compare with state records without ``hash_format``."""
+    src = run.legacy_source_hash.get(row.key[0], "")
     if kind == "extra":
-        return run.source_hash.get(row.key[0], "")
-    return _digest(run.source_hash.get(row.key[0], ""), run.datatype_hash.get(row.datatype, ""))
+        return src
+    return _digest(src, run.datatype_hash.get(row.datatype, ""))
+
+
+def _context_hash(run: "_Run", row: Row, kind: str) -> str:
+    """Fingerprint of the generated map (with its included files) and spec behind an output.
+
+    The map part covers only the items of the row's own scan: adding a row of another scan
+    of the same Source leaves the output unchanged.
+    """
+    if kind == "extra":
+        return _row_source_hash(run, row)
+    return _digest(_row_source_hash(run, row), run.datatype_hash.get(row.datatype, ""))
 
 
 def _publish_maps(run: "_Run") -> None:
@@ -450,6 +503,10 @@ class _Run:
         self.no_reference: Dict[Tuple[str, ...], str] = {}
         self.fallback_path: Optional[Path] = None
         self.source_hash: Dict[str, str] = {}
+        self.maps: Dict[str, Dict[str, Any]] = {}
+        self.shared_hash: str = ""
+        self.row_source_hash: Dict[Tuple[str, str], str] = {}
+        self.legacy_source_hash: Dict[str, str] = {}
         self.datatype_hash: Dict[str, str] = {}
         self.scan_plans: Dict[Tuple[str, ...], Tuple[Dict[str, Any], Any]] = {}
 
@@ -460,7 +517,8 @@ class _Run:
     def loader(self, raw_root: Path, source: str) -> Any:
         if source not in self.loaders:
             import brkraw
-            path = raw_root if source in ("", ".") else raw_root / source
+            from .sources import resolve_source
+            path = resolve_source(raw_root, source)
             self.loaders[source] = brkraw.load(str(path))
         return self.loaders[source]
 
@@ -554,8 +612,18 @@ def _convert(
         if r.convert:
             rows.setdefault(r.uid, r)
     run.out_hash = {o.relpath: _context_hash(run, rows[o.key], o.kind) for o in plan.outputs if o.key in rows}
-    res.items = plan.compare(state, spec_version=run.spec, context_hashes=run.out_hash)
+    recorded = (state or {}).get("outputs", {})
+    compare_hash = {}
+    for o in plan.outputs:
+        if o.key not in rows:
+            continue
+        if (recorded.get(o.relpath) or {}).get("hash_format") == HASH_FORMAT or o.relpath not in recorded:
+            compare_hash[o.relpath] = run.out_hash[o.relpath]
+        else:
+            compare_hash[o.relpath] = _legacy_context_hash(run, rows[o.key], o.kind)
+    res.items = plan.compare(state, spec_version=run.spec, context_hashes=compare_hash)
 
+    _check_raw_content(run, raw, rows, existing, dry_run)
     _check_scan_datatypes(run, raw, rows)
     incomplete_rows = _preflight(run, raw, rows)
     incomplete_rows.extend(_mrs_preflight(run, rows))
@@ -584,6 +652,7 @@ def _convert(
             return "n"
         return answer if answer in ("y", "q") else "n"
 
+    _check_writable(run, rows, existing)
     _publish_maps(run)
     _dataset_files(run, sheet, list(rows.values()), sheet_path, existing == "overwrite", given_desc)
 
@@ -625,6 +694,96 @@ def _convert(
     _ignore_incomplete(run)
     _write_report(run)
     return res
+
+
+class RawContentError(ValueError):
+    """Converting rows whose raw content is absent or cannot be opened; nothing is written.
+
+    ``items`` lists ``(row number, output relpath, source, reason)``.
+    """
+
+    def __init__(self, items: List[Tuple[int, str, str, str]]) -> None:
+        self.items = items
+        lines = [f"{len(items)} converting row(s) have absent raw content; nothing was written"]
+        for num, rel, src, why in items:
+            lines.append(f"  row {num}  {rel}  raw content of source {src or '.'} is absent or unreadable: {why}")
+        lines.append("fix: connect or install the raw data of these sources, or set Convert to no on these rows")
+        super().__init__("\n".join(lines))
+
+
+def _will_write(item: PlanItem, existing: str) -> bool:
+    return item.output is not None and (item.status == "new" or (item.status == "changed" and existing != "skip"))
+
+
+def _check_raw_content(run: _Run, raw: Path, rows: Dict[Tuple[str, ...], Row], existing: str,
+                       dry_run: bool) -> None:
+    """A converting row whose raw content cannot be opened is an error of the run (a dry run warns).
+
+    Rows with nothing to write (unchanged outputs, skipped changes) and rows with Convert off
+    are not looked at.
+    """
+    failed: Dict[str, str] = {}
+    found: List[Tuple[int, str, str, str]] = []
+    for item in run.res.items:
+        if not _will_write(item, existing):
+            continue
+        row = rows.get(item.output.key)
+        if row is None:
+            continue
+        source = row.key[0]
+        if source not in failed:
+            try:
+                run.loader(raw, source)
+                failed[source] = ""
+            except Exception as exc:
+                failed[source] = str(exc) or type(exc).__name__
+        if failed[source]:
+            found.append((row.number, item.relpath, source, failed[source]))
+    if not found:
+        return
+    err = RawContentError(found)
+    if dry_run:
+        run.res.warnings.append(str(err).replace("\n", "; "))
+        return
+    raise err
+
+
+def _nearest_dir(path: Path) -> Path:
+    """The folder a file is written into, or its nearest existing ancestor."""
+    path = path.parent
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    return path
+
+
+def _check_writable(run: _Run, rows: Dict[Tuple[str, ...], Row], existing: str) -> None:
+    """Refuse before anything is written when an output folder cannot be written (a plan error)."""
+    from .datasheet import Problem
+    from .plan import PlanError
+    problems: List[Problem] = []
+    seen: Dict[Path, bool] = {}
+
+    def writable(folder: Path) -> bool:
+        if folder not in seen:
+            seen[folder] = folder.is_dir() and os.access(folder, os.W_OK | os.X_OK)
+        return seen[folder]
+
+    dirs = [_nearest_dir(run.root / STATE_RELPATH)]
+    for folder in dirs:
+        if not writable(folder):
+            problems.append(Problem(None, None, f"output folder {folder} is not writable; nothing was written"))
+    for item in run.res.items:
+        if not _will_write(item, existing):
+            continue
+        row = rows.get(item.output.key)
+        for rel in item.files:
+            folder = _nearest_dir(run.root / rel)
+            if not writable(folder):
+                problems.append(Problem(row.number if row else None, None,
+                                        f"output folder {folder} is not writable ({rel}); nothing was written"))
+                break
+    if problems:
+        raise PlanError(problems)
 
 
 def _preflight(run: _Run, raw: Path, rows: Dict[Tuple[str, ...], Row]) -> List[Tuple[int, str, List[str], Tuple[str, ...]]]:
@@ -895,10 +1054,13 @@ def _write_output(run: _Run, out: PlannedOutput, row: Row, raw: Path, sidecar_on
         "row_hash": out.row_hash,
         "spec_version": run.spec,
         "context_hash": run.out_hash.get(out.relpath, ""),
+        "hash_format": HASH_FORMAT,
         "schema_version": run.plan.schema_version,
         "kind": out.kind,
         "files": written,
     }
+    if sidecar_only and not any((root / t.relpath).exists() for t in targets):
+        rec["image_absent"] = True  # a later normal run writes the image (Plan.compare)
     if chunks:
         rec["chunks"] = [c.relpath for c in chunks]
         res.chunks[out.relpath] = list(rec["chunks"])

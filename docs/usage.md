@@ -72,12 +72,46 @@ the only source (`Source` is `.`); otherwise each subfolder or archive that
 loads is one source (`Source` is its path relative to `RAW_ROOT`). A path that
 cannot be opened becomes a warning.
 
+#### Session folders
+
+A child folder that does not load as a study is searched one level deeper
+(`--depth`, default 1): each loadable folder or archive (`.zip`, `.pvdatasets`)
+inside it is a source. This fits a raw layout with one session folder (for
+example a DataLad dataset) per scanner session, holding the scanner zip as is:
+
+```text
+RAW_ROOT/
+  20261210_143100_sub-G01_ses-01/            session folder (does not load)
+    20261210_143100_sub-G01_ses-01.zip       source
+  20261212_132117_sub-G02_ses-01/
+    20261212_132117_sub-G02_ses-01.zip       source
+  study_a/                                   direct child that loads: source
+```
+
+`Source` is the path relative to `RAW_ROOT` including the archive name, with
+`/` separators, for example
+`20261210_143100_sub-G01_ses-01/20261210_143100_sub-G01_ses-01.zip`, so keys
+stay unique and stable. A direct child that loads is still a source of its own
+(`Source` is its name, as before), so existing sheets keep working. Names that
+start with `.` are skipped. A child folder that holds nothing loadable gives the
+warning `cannot open <child>: ...`. `--depth 0` looks at direct children only
+(the 0.1.0 behaviour). `helper` discovers the sources with this rule and
+`convert` resolves `Source` under `RAW_ROOT` (a path relative to it), so a sheet
+written by `helper` converts unchanged. `contextmap` reads no raw data; it only
+names its map file from `Source` (`/` becomes `_`).
+
+Append mode keeps its guarantees with session folders: existing lines stay byte
+for byte and rows of new sources are added. A source whose top-level folder is
+still present but empty (a disconnected, uninstalled dataset folder) is not
+marked `source missing`; its rows stay as they are.
+
 | Flag | Meaning |
 | --- | --- |
 | `-o`, `--output SHEET` | Datasheet to create or extend. Required. Must end in `.csv` or `.tsv`. |
 | `--entities LIST` | Comma-separated extra entity columns, for example `acq,ce,dir`. Each must be an entity of the BIDS schema, else the command fails. |
 | `--overwrite` | Replace an existing datasheet instead of appending. |
 | `--dry-run` | Print what would be appended; write nothing. |
+| `--depth N` | Levels to look inside a child folder that is not a study (default 1; 0 looks at direct children only). See "Session folders". |
 | `--schema PATH` | BIDS schema path (default: the installed schema). |
 | `--no-hook-overlays` | Ignore schema overlays of installed hooks. |
 
@@ -115,8 +149,8 @@ with a warning.
 ### check
 
 Check a datasheet against the BIDS schema. All problems are printed at once,
-as `row N [column]: error|warning: message` (`row` is the file line number; the
-header is line 1), then `N rows checked: E errors, W warnings`.
+as `row N [column]: error|warning: message` (`row` is the physical file line
+on which the row starts; the header is line 1), then `N rows checked: E errors, W warnings`.
 
 | Flag | Meaning |
 | --- | --- |
@@ -132,6 +166,10 @@ the datatype/suffix, required entities are given and labels are valid; the
 resulting file name is unique per subject, session and datatype. A
 datatype/suffix the schema does not know is a warning, not an error (see
 "Non-standard and extra rows").
+
+A quoted cell that spans several lines moves the following rows down by those
+lines, so `row N` always matches the line in a text editor; it is not a count
+of records (before 0.1.1 it was).
 
 `check` reads only the datasheet and the schema, not the raw data. A
 DataType/scan mismatch or a missing stored reference is therefore not found by
@@ -186,6 +224,22 @@ Site fields: by default sidecars omit `InstitutionName` and
 `sidecar:DeviceSerialNumber` value is always written. Changing only this flag
 does not rewrite outputs whose datasheet row is unchanged; use
 `--existing overwrite` to rewrite them.
+
+Refusals before anything is written (0.1.1):
+
+- Non-writable output: when an output folder (or the nearest existing folder
+  above a file to write, or the one for `.brkraw-bids/state.json`) is not
+  writable, the plan is refused with `output folder <path> is not writable
+  (<file>); nothing was written` (the `(<file>)` part is absent for the state
+  folder) and exit code 1.
+- Absent raw content: a converting row whose raw content cannot be opened (for
+  example a disconnected dataset folder) is an error of the run. Convert prints
+  `N converting row(s) have absent raw content; nothing was written`, one line
+  per row (`row N  <output>  raw content of source <Source> is absent or
+  unreadable: <reason>`) and exits with 2. Rows with nothing to write
+  (unchanged outputs, changes skipped by `--existing skip`) and rows with
+  `Convert` set to `no` are not looked at, so `Convert=no` limits a run to the
+  rows you choose. With `--dry-run` this is a warning and the plan is printed.
 
 After a normal run convert prints counts and, unless `--validate` was given,
 `Validate with: brkraw bids validate <BIDS_ROOT>`.
@@ -289,11 +343,20 @@ Flags for changed outputs and orphans:
 - `--prune`: also remove orphans (their recorded files), asking per the same
   policy. Without it orphans are only reported.
 - `--sidecar-only`: write sidecar JSON files and no images; useful after
-  changing only `sidecar:` columns or metadata.
+  changing only `sidecar:` columns or metadata. An output written this way is
+  recorded in the state as image-absent: a later normal run plans it as `new`
+  and writes the image, also with `--existing skip`.
 - `--dry-run`: print one line per file with its status and the reason for a
   change, then totals (`new`, `unchanged`, `changed`, `orphan`). Nothing is
   written. The exit code is 1 only if there are incomplete outputs and
   `--allow-incomplete` is not set.
+
+Adding a row of a source that already has outputs (a new scan or a new
+session label of the same `Source`) leaves the existing outputs of that
+source `unchanged` when the generated context map applies the same way to
+their scan, so `--existing skip` does not skip or rewrite them. The hash of an
+output covers only the map items of its own scan. State written by 0.1.0 still
+compares as before (all its outputs stay `unchanged`).
 
 ## Several slice packs
 
