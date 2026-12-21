@@ -4,8 +4,10 @@ A datasheet is a csv or tsv file with one row per scan. This module reads it
 and checks it against a BIDS schema; it converts nothing and writes no BIDS
 files. Every BIDS rule comes from ``brkraw_bids.schema``.
 
-Row numbers in problems are file line numbers (the header is line 1, the
-first data row is line 2).
+Row numbers in problems are physical file line numbers: the line on which the
+row starts (the header is line 1, the first data row is line 2). A quoted cell
+that spans several lines moves the following rows down by those lines, so the
+number always matches the line in a text editor; it is not a count of records.
 """
 
 from __future__ import annotations
@@ -118,7 +120,9 @@ def read_datasheet(path: Union[str, Path], schema: Optional[BidsSchema] = None) 
                 sheet.entity_columns.append(h)
             else:
                 sheet.custom_columns.append(h)
-        for lineno, cells in enumerate(reader, start=2):
+        last = reader.line_num  # physical line the previous record ended on
+        for cells in reader:
+            lineno, last = last + 1, reader.line_num
             if not any(c.strip() for c in cells):
                 continue
             cells = list(cells) + [""] * (len(headers) - len(cells))

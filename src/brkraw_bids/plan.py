@@ -78,6 +78,10 @@ class Plan:
             planned.add(out.relpath)
             rec = recorded.get(out.relpath)
             on_disk = [f for f in out.files if (self.bids_root / f).exists()]
+            if rec is not None and rec.get("image_absent") and not (self.bids_root / out.relpath).exists():
+                # a --sidecar-only run wrote the sidecar and no image: a normal run writes the image
+                items.append(PlanItem("new", out.relpath, out.files, [], out))
+                continue
             if rec is None:
                 if on_disk:
                     items.append(PlanItem("changed", out.relpath, out.files,

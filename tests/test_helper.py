@@ -296,3 +296,100 @@ def test_append_missing_note_only_new_rows(tmp_path, fake, sch):
     data = out.read_bytes().decode()
     assert data.startswith(old)
     assert "missing required" in data[len(old):]
+
+
+# ---- session folders holding archives or studies (G-0015 R1)
+
+def _session(root, fake, name, inner, study):
+    d = root / name
+    d.mkdir()
+    p = d / inner
+    if inner.endswith(".zip"):
+        p.write_bytes(b"")
+    else:
+        p.mkdir()
+    fake[str(p)] = study
+    return p
+
+
+def test_session_folder_with_zip(tmp_path, fake, sch):
+    root = tmp_path / "raw"
+    root.mkdir()
+    _session(root, fake, "s1", "s1.zip", FakeStudy("g01", {1: ("FLASH", [1])}, ses="1"))
+    _session(root, fake, "s2", "s2.zip", FakeStudy("g02", {1: ("RARE", [1])}, ses="1"))
+    out = tmp_path / "d.csv"
+    res = helper(root, out, schema=sch)
+    assert [r["Source"] for r in read(out)] == ["s1/s1.zip", "s2/s2.zip"]
+    assert not res.warnings
+
+
+def test_session_folder_with_study_folder_and_mixed(tmp_path, fake, sch):
+    root = make_root(tmp_path, fake, {"d1": FakeStudy("m1", {1: ("FLASH", [1])})})
+    _session(root, fake, "s1", "study", FakeStudy("g01", {1: ("FLASH", [1])}))
+    _session(root, fake, "s2", "s2.pvdatasets", FakeStudy("g02", {1: ("FLASH", [1])}))
+    (root / "top.zip").write_bytes(b"")
+    fake[str(root / "top.zip")] = FakeStudy("g03", {1: ("FLASH", [1])})
+    out = tmp_path / "d.csv"
+    helper(root, out, schema=sch)
+    assert sorted(r["Source"] for r in read(out)) == [
+        "d1", "s1/study", "s2/s2.pvdatasets", "top.zip"]
+
+
+def test_hidden_names_skipped_in_session(tmp_path, fake, sch):
+    root = tmp_path / "raw"
+    root.mkdir()
+    _session(root, fake, "s1", "s1.zip", FakeStudy("g01", {1: ("FLASH", [1])}))
+    hid = root / "s1" / ".hidden.zip"
+    hid.write_bytes(b"")
+    fake[str(hid)] = FakeStudy("x", {1: ("FLASH", [1])})
+    _session(root, fake, ".datalad", "a.zip", FakeStudy("y", {1: ("FLASH", [1])}))
+    out = tmp_path / "d.csv"
+    helper(root, out, schema=sch)
+    assert [r["Source"] for r in read(out)] == ["s1/s1.zip"]
+
+
+def test_depth_option(tmp_path, fake, sch):
+    root = tmp_path / "raw"
+    root.mkdir()
+    _session(root, fake, "s1", "s1.zip", FakeStudy("g01", {1: ("FLASH", [1])}))
+    out = tmp_path / "d.csv"
+    res = helper(root, out, schema=sch, depth=0)
+    assert read(out) == []
+    assert any("s1" in w for w in res.warnings)
+    deep = root / "outer" / "inner"
+    deep.mkdir(parents=True)
+    (deep / "x.zip").write_bytes(b"")
+    fake[str(deep / "x.zip")] = FakeStudy("g09", {1: ("FLASH", [1])})
+    helper(root, out, schema=sch, depth=1, overwrite=True)
+    assert [r["Source"] for r in read(out)] == ["s1/s1.zip"]
+    helper(root, out, schema=sch, depth=2, overwrite=True)
+    assert sorted(r["Source"] for r in read(out)) == ["outer/inner/x.zip", "s1/s1.zip"]
+
+
+def test_disconnected_entries_stay_byte_equal(tmp_path, fake, sch):
+    from brkraw_bids.datasheet import check, read_datasheet
+    root = tmp_path / "raw"
+    root.mkdir()
+    _session(root, fake, "s1", "s1.zip", FakeStudy("g01", {1: ("FLASH", [1])}, ses="1"))
+    out = tmp_path / "d.csv"
+    helper(root, out, schema=sch)
+    before = out.read_bytes()
+    base = [str(p) for p in check(read_datasheet(out, sch), sch)]
+    # s1 is now disconnected: its folder stays, the content is gone
+    (root / "s1" / "s1.zip").unlink()
+    _session(root, fake, "s2", "s2.zip", FakeStudy("g02", {1: ("FLASH", [1])}, ses="1"))
+    res = helper(root, out, schema=sch)
+    assert out.read_bytes().startswith(before)
+    assert res.rows_missing == []
+    assert [r["Source"] for r in res.rows_appended] == ["s2/s2.zip"]
+    now = [str(p) for p in check(read_datasheet(out, sch), sch)]
+    assert not [p for p in now if "s1/s1.zip" in p and p not in base]
+
+
+def test_source_resolver(tmp_path):
+    from brkraw_bids.sources import resolve_source, source_present
+    assert resolve_source(tmp_path, "s/s.zip") == tmp_path / "s" / "s.zip"
+    assert resolve_source(tmp_path, ".") == tmp_path
+    (tmp_path / "s").mkdir()
+    assert source_present(tmp_path, "s/s.zip")
+    assert not source_present(tmp_path, "gone/x.zip")

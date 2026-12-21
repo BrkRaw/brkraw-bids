@@ -37,7 +37,7 @@ def cmd_helper(args: argparse.Namespace) -> int:
         schema = _load_schema(args.schema)
         res = helper(args.raw_root, args.output, extra_entities=entities,
                      overwrite=args.overwrite, dry_run=args.dry_run, schema=schema,
-                     overlays=_overlays(args))
+                     overlays=_overlays(args), depth=args.depth)
     except (ValueError, FileNotFoundError) as exc:
         _err(str(exc))
         return 2
@@ -293,6 +293,9 @@ def register(subparsers: Any) -> argparse.ArgumentParser:
                    help="Comma-separated extra entity columns, for example acq,ce,dir.")
     h.add_argument("--overwrite", action="store_true", help="Replace an existing datasheet.")
     h.add_argument("--dry-run", action="store_true", help="Print what would be appended; write nothing.")
+    h.add_argument("--depth", type=int, default=1, metavar="N",
+                   help="Levels to look inside a child folder that is not a study "
+                        "(default 1; 0 looks at direct children only).")
     h.add_argument("--schema", metavar="PATH", help="BIDS schema path (default: installed schema).")
     h.add_argument("--no-hook-overlays", action="store_true",
                    help="Ignore schema overlays of installed hooks.")

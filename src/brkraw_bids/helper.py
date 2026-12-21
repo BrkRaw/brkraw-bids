@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 from .datasheet import FIXED_COLUMNS, convert_enabled
+from .sources import DEFAULT_DEPTH, discover_sources, source_present
 from .schema import BidsSchema, apply_overlays, load_bids_schema
 
 __all__ = ["HelperResult", "METHOD_MAP", "helper"]
@@ -38,7 +39,6 @@ METHOD_MAP: Dict[str, Tuple[str, str]] = {
     "slaser": ("mrs", "svs"),
 }
 _LOCALIZER_WORDS = ("localizer", "tripilot")
-_ARCHIVE_SUFFIXES = (".zip", ".pvdatasets")
 _MISSING = "source missing"
 
 
@@ -74,17 +74,8 @@ def _load(path: Path):
     return brkraw.load(str(path))
 
 
-def _candidates(raw_root: Path) -> List[Path]:
-    out = []
-    for child in sorted(raw_root.iterdir()):
-        if child.name.startswith("."):
-            continue
-        if child.is_dir() or child.suffix.lower() in _ARCHIVE_SUFFIXES:
-            out.append(child)
-    return out
-
-
-def _discover(raw_root: Path, warns: List[str]) -> List[Tuple[str, Any]]:
+def _discover(raw_root: Path, warns: List[str],
+              depth: int = DEFAULT_DEPTH) -> List[Tuple[str, Any]]:
     """Return (Source, loader) pairs; a failing path is a warning."""
     if raw_root.is_dir():
         try:
@@ -93,14 +84,7 @@ def _discover(raw_root: Path, warns: List[str]) -> List[Tuple[str, Any]]:
                 return [(".", single)]
         except Exception:
             pass
-        found = []
-        for cand in _candidates(raw_root):
-            rel = cand.relative_to(raw_root).as_posix()
-            try:
-                found.append((rel, _load(cand)))
-            except Exception as exc:
-                warns.append(f"cannot open {rel}: {exc}")
-        return found
+        return discover_sources(raw_root, _load, warns, depth)
     try:
         return [(".", _load(raw_root))]
     except Exception as exc:
@@ -260,6 +244,7 @@ def helper(
     dry_run: bool = False,
     schema: Optional[BidsSchema] = None,
     overlays: Optional[List[Any]] = None,
+    depth: int = DEFAULT_DEPTH,
 ) -> HelperResult:
     """Write (or extend) a datasheet for the studies under ``raw_root``.
 
@@ -288,7 +273,7 @@ def helper(
     res = HelperResult()
     rows: List[Dict[str, str]] = []
     loaders: Dict[str, Any] = {}
-    for source, loader in _discover(root, res.warnings):
+    for source, loader in _discover(root, res.warnings, depth):
         loaders[source] = loader
         rows.extend(_study_rows(source, loader, schema, res.warnings))
 
@@ -342,7 +327,7 @@ def helper(
             rn = ex.get("run", "")
             used[ek] = max(used.get(ek, 0) + (0 if rn.isdigit() else 1),
                            int(rn) if rn.isdigit() else 0)
-        gone = bool(key[0]) and not (root / key[0]).exists()
+        gone = bool(key[0]) and not source_present(root, key[0])
         if gone and note_i is None:
             res.warnings.append(f"row {key}: source missing but there is no Note column")
         if gone and note_i is not None and _MISSING not in cells[note_i]:
