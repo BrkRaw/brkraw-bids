@@ -1,12 +1,12 @@
 # Release notes
 
-## 0.1.1
+# Release v0.1.1
 
 - Session-folder discovery: a child folder of `RAW_ROOT` that does not load as a
   study is searched for loadable folders and `.zip`/`.pvdatasets` archives.
   `Source` is the path relative to `RAW_ROOT` including the archive name, for
   example `<session>/<session>.zip`. `brkraw bids helper --depth N` sets how
-  many levels are searched (default 1; 0 is the 0.1.0 behaviour). `helper`
+  many levels are searched (default 1; 0 is the 0.1.0 behavior). `helper`
   discovers sources with this rule and `convert` resolves `Source` under
   `RAW_ROOT`; `contextmap` names its map file from `Source` only. Append mode keeps
   existing lines byte for byte; a source whose top folder is present but empty
@@ -27,7 +27,9 @@
 - `check` messages report the physical file line of a row; a quoted newline in
   a cell no longer shifts later row numbers.
 
-## 0.1.0 (2026-12-09)
+# Release v0.1.0
+
+Date: 2026-12-09
 
 First final release on PyPI. It carries the full 0.1.0rc1 content below.
 
