@@ -14,6 +14,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import tempfile
 import warnings
@@ -446,25 +447,176 @@ def _given_description(path: Path, license: Optional[str], authors: Optional[Lis
     return given
 
 
-def _participants(rows: List[Row], headers: List[str]) -> Tuple[List[str], str]:
+def _label(value: str) -> str:
+    """Subject label without the ``sub-`` prefix (case is kept)."""
+    return value[len("sub-"):] if value.startswith("sub-") else value
+
+
+def _participants(rows: List[Row], headers: List[str]) -> Tuple[List[str], Dict[str, Dict[str, str]]]:
+    """``participant:`` columns of the sheet and the non-empty values of each subject label."""
     cols: List[str] = []
     for h in headers:
         if h.startswith("participant:") and h[len("participant:"):] not in cols:
             cols.append(h[len("participant:"):])
     subjects: Dict[str, Dict[str, str]] = {}
     for row in rows:
-        sub = row.entities.get("sub", "")
+        sub = _label(row.entities.get("sub", ""))
         rec = subjects.setdefault(sub, {})
         for c in cols:
             val = row.participant.get(c, "")
             if val != "" and c not in rec:
                 rec[c] = val
+    return cols, subjects
+
+
+def _tsv_line(values: List[str]) -> str:
     buf = io.StringIO()
-    w = csv.writer(buf, delimiter="\t", lineterminator="\n")
-    w.writerow(["participant_id", *cols])
+    csv.writer(buf, delimiter="\t", lineterminator="\n").writerow(values)
+    return buf.getvalue()
+
+
+def _new_participants_tsv(cols: List[str], subjects: Dict[str, Dict[str, str]]) -> str:
+    lines = [_tsv_line(["participant_id", *cols])]
     for sub in sorted(subjects):
-        w.writerow([f"sub-{sub}", *[subjects[sub].get(c, "n/a") for c in cols]])
-    return cols, buf.getvalue()
+        lines.append(_tsv_line([f"sub-{sub}", *[subjects[sub].get(c, "n/a") for c in cols]]))
+    return "".join(lines)
+
+
+# a whole quoted cell (as csv writes it) or plain text up to the next tab or line end
+_TSV_CELL = re.compile(r'("(?:[^"]|"")*"(?=[\t\n]|\Z)|[^\t\n]*)([\t\n]|\Z)')
+
+
+def _split_tsv(text: str) -> List[List[str]]:
+    """Lines of cells, each cell exactly as written in the file."""
+    lines: List[List[str]] = []
+    cells: List[str] = []
+    pos = 0
+    while pos < len(text) or cells:
+        match = _TSV_CELL.match(text, pos)
+        assert match is not None  # the plain-text branch matches anywhere
+        cells.append(match.group(1))
+        pos = match.end()
+        if match.group(2) != "\t":
+            lines.append(cells)
+            cells = []
+    return lines
+
+
+def _tsv_value(cell: str) -> str:
+    if len(cell) > 1 and cell.startswith('"') and cell.endswith('"'):
+        return cell[1:-1].replace('""', '"')
+    return cell
+
+
+def _merge_participants_tsv(data: bytes, cols: List[str],
+                            subjects: Dict[str, Dict[str, str]]) -> Optional[str]:
+    """New text of a present participants.tsv, or None when nothing changes.
+
+    Lines and columns are never removed or reordered; cells change only where the
+    sheet gives a value. Raises ValueError when the file cannot be read as such.
+    """
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        raise ValueError("it is not UTF-8") from None
+    lines = _split_tsv(text.replace("\r\n", "\n"))
+    header = [_tsv_value(c) for c in lines[0]] if lines else []
+    if not header or header[0] != "participant_id":
+        raise ValueError("its first column is not participant_id")
+    if len(set(header)) != len(header):
+        raise ValueError("a column name appears twice")
+    present: Dict[str, List[str]] = {}
+    for number, cells in enumerate(lines[1:], start=2):
+        if len(cells) != len(header):
+            raise ValueError(f"line {number} has {len(cells)} cells, the header has {len(header)}")
+        label = _label(_tsv_value(cells[0]))
+        if label in present:
+            raise ValueError(f"subject sub-{label} appears twice")
+        present[label] = cells
+
+    changed = False
+    for col in cols:
+        if col not in header:
+            header.append(col)
+            lines[0].append(_tsv_line([col])[:-1])
+            for cells in lines[1:]:
+                cells.append("n/a")
+            changed = True
+    for sub in sorted(subjects):
+        if not sub:
+            continue
+        cells = present.get(sub)
+        if cells is None:
+            cells = [_tsv_line([f"sub-{sub}"])[:-1]] + ["n/a"] * (len(header) - 1)
+            lines.append(cells)
+            changed = True
+        for col, val in subjects[sub].items():
+            i = header.index(col)
+            if i and _tsv_value(cells[i]) != val:
+                cells[i] = _tsv_line([val])[:-1]
+                changed = True
+    return "".join("\t".join(cells) + "\n" for cells in lines) if changed else None
+
+
+def _read_present(path: Path) -> Optional[bytes]:
+    """Content of the entry at ``path``, or None when there is no entry at all.
+
+    A link whose target is not there is an entry: reading it raises OSError.
+    """
+    if not os.path.lexists(path):
+        return None
+    return path.read_bytes()
+
+
+def _why_unread(path: Path, exc: Exception) -> str:
+    if not isinstance(exc, OSError):
+        return str(exc)
+    if path.is_symlink() and not path.exists():
+        return "it is a link whose target is not there, for example annexed content not fetched"
+    return f"it cannot be read: {exc.strerror or exc}"
+
+
+def _participants_files(run: "_Run", rows: List[Row], headers: List[str]) -> None:
+    """Write participants.tsv and participants.json, merged into present files.
+
+    This does not depend on ``existing``: nothing somebody else wrote is replaced or removed.
+    """
+    res, root = run.res, run.root
+    cols, subjects = _participants(rows, headers)
+
+    def write(rel: str, text: str) -> None:
+        _write_text(root / rel, text)
+        res.written.append(rel)
+
+    tsv = root / "participants.tsv"
+    try:
+        data = _read_present(tsv)
+        text = (_new_participants_tsv(cols, subjects) if data is None
+                else _merge_participants_tsv(data, cols, subjects))
+    except (OSError, ValueError) as exc:
+        res.warnings.append(f"participants.tsv: left untouched ({_why_unread(tsv, exc)}); "
+                            "the subjects of the sheet were not added")
+    else:
+        if text is not None:
+            write("participants.tsv", text)
+
+    wanted: Dict[str, Any] = {"participant_id": {"Description": "Unique participant identifier"}}
+    for c in cols:
+        wanted[c] = {"Description": f"Value of the datasheet column participant:{c}"}
+    sidecar = root / "participants.json"
+    try:
+        data = _read_present(sidecar)
+        current = {} if data is None else json.loads(data.decode("utf-8-sig"))
+        if not isinstance(current, dict):
+            raise ValueError("not an object")
+    except (OSError, ValueError) as exc:
+        why = _why_unread(sidecar, exc) if isinstance(exc, OSError) else "not a valid JSON object"
+        res.warnings.append(f"participants.json: left untouched ({why}); "
+                            "keys of new columns were not added")
+        return
+    added = {k: v for k, v in wanted.items() if k not in current}
+    if added:
+        write("participants.json", _dump_json({**current, **added}))
 
 
 def _merge_bidsignore(existing: str, wanted: List[Tuple[str, str]]) -> str:
@@ -1101,12 +1253,7 @@ def _dataset_files(run: _Run, sheet: Datasheet, rows: List[Row], sheet_path: Pat
     else:
         put("dataset_description.json", _dump_json(desc_new))
     put("README", _README.format(name=root.resolve().name))
-    cols, tsv = _participants(rows, sheet.headers)
-    put("participants.tsv", tsv)
-    desc: Dict[str, Any] = {"participant_id": {"Description": "Unique participant identifier"}}
-    for c in cols:
-        desc[c] = {"Description": f"Value of the datasheet column participant:{c}"}
-    put("participants.json", _dump_json(desc))
+    _participants_files(run, rows, sheet.headers)
 
     ignore = root / ".bidsignore"
     old = ignore.read_text(encoding="utf-8") if ignore.exists() else ""
