@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import tempfile
 import warnings
 from dataclasses import dataclass, field
@@ -122,12 +123,57 @@ def _tmp_for(path: Path) -> Path:
     return path.with_name(f".tmp-{os.getpid()}-{path.name}")
 
 
+def _read_only_file(path: Path) -> Optional[os.stat_result]:
+    """``lstat`` of a regular file at ``path`` that its owner cannot write; None for anything else, a link included."""
+    try:
+        found = os.lstat(path)
+    except FileNotFoundError:
+        return None
+    if stat.S_ISREG(found.st_mode) and not found.st_mode & stat.S_IWUSR:
+        return found
+    return None
+
+
+def _chmod_same_file(path: Path, file: os.stat_result, mode: int) -> bool:
+    """``os.chmod`` only while ``path`` is still the regular file ``file``; a link or another file is left alone."""
+    try:
+        now = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    if not stat.S_ISREG(now.st_mode) or (now.st_dev, now.st_ino) != (file.st_dev, file.st_ino):
+        return False
+    os.chmod(path, mode)  # a swap between the lstat and this call is an accepted remaining risk
+    return True
+
+
+def _replace(tmp: Path, path: Path, read_only: Optional[os.stat_result]) -> None:
+    """``os.replace``, also over a read-only file on Windows, which refuses that with PermissionError."""
+    try:
+        os.replace(tmp, path)
+    except PermissionError:
+        if read_only is None:
+            raise
+        mode = stat.S_IMODE(read_only.st_mode)
+        if not _chmod_same_file(path, read_only, mode | stat.S_IWUSR):
+            raise
+        try:
+            os.replace(tmp, path)
+        except BaseException:
+            _chmod_same_file(path, read_only, mode)
+            raise
+
+
 def _atomic(path: Path, writer: Callable[[Path], None]) -> None:
+    """Write ``path`` through a temporary file; a read-only file stays read-only after it is replaced."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = _tmp_for(path)
     try:
         writer(tmp)
-        os.replace(tmp, path)
+        read_only = _read_only_file(path)
+        written = os.lstat(tmp)
+        _replace(tmp, path, read_only)
+        if read_only is not None:
+            _chmod_same_file(path, written, stat.S_IMODE(read_only.st_mode))
     finally:
         if tmp.exists():
             tmp.unlink()
