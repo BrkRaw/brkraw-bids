@@ -1,5 +1,30 @@
 # Release notes
 
+# Release v0.1.2rc1
+
+Date: 2026-12-26
+
+- `convert` into a dataset that is already there now adds the new subjects of
+  the sheet to `participants.tsv`, in every `--existing` mode. Before (0.1.0,
+  0.1.1) the file was not updated with `skip` (or `ask`), so the new subject
+  was missing; with `overwrite` it was written again from the current sheet
+  only, so the subjects of earlier runs were lost.
+- To repair such a dataset, run `convert` again with this version on the same
+  `BIDS_ROOT`, with a sheet that has the rows of the missing subjects
+  (`Convert` not `no`; one earlier sheet after another also works). Their lines
+  are added. `--skip-existing` leaves changed outputs as they are; do not give
+  `--prune` with a sheet that lists only a part of the dataset. Values and
+  descriptions written by hand that an `overwrite` run removed are not restored
+  from anywhere: enter them again. Without a sheet for a subject, add its line
+  to `participants.tsv` by hand (`sub-<label>`, one tab-separated cell per
+  column, `n/a` where unknown).
+- The merge removes no line. An empty cell of the sheet clears nothing (a value
+  in the sheet does replace the one in the file). Columns and descriptions
+  written by hand stay. A file that cannot be read, or a git-annex link whose
+  content is not there, is left alone with a warning. When a change is needed,
+  a link with content or a read-only file is replaced by a regular file; the
+  link target is not changed.
+
 # Release v0.1.1
 
 - Session-folder discovery: a child folder of `RAW_ROOT` that does not load as a
