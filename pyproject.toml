@@ -1,6 +1,6 @@
 [project]
 name = "brkraw-bids"
-version = "0.1.1"
+version = "0.1.2rc1"
 description = "BIDS metadata and rules plugin for brkraw"
 readme = "README.md"
 requires-python = ">=3.11"

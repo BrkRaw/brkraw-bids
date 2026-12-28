@@ -1,6 +1,7 @@
 """participants.tsv and participants.json are merged into an existing dataset (rules P1-P10)."""
 
 import json
+import os
 import stat
 import warnings
 
@@ -203,6 +204,7 @@ def test_p10_link_is_replaced_and_its_target_is_not_written(env, tmp_path, name)
     res = env.run(S01)
     assert name in res.written
     _check_merged(path)
+    assert path.lstat().st_mode & stat.S_IWUSR  # a link gives no mode to the new file
     assert target.read_bytes() == PRESENT[name]
     assert stat.S_IMODE(target.stat().st_mode) == 0o444
 
@@ -218,7 +220,150 @@ def test_p10_read_only_file_is_replaced(env, name):
     assert name in res.written
     _check_merged(path)
     assert other_name.read_bytes() == PRESENT[name]
-    assert stat.S_IMODE(other_name.stat().st_mode) == 0o444
+    if os.name != "nt":  # on Windows the read-only mark belongs to the file, not to the name
+        assert stat.S_IMODE(other_name.stat().st_mode) == 0o444
+
+
+def _read_only(path, content):
+    path.write_bytes(content)
+    path.chmod(0o444)
+    return stat.S_IMODE(path.stat().st_mode)
+
+
+def _like_windows(monkeypatch):
+    """``os.replace`` refuses a destination that is not writable (through a link: its target)."""
+    real = os.replace
+
+    def replace(src, dst):
+        if os.path.exists(dst) and not os.stat(dst).st_mode & stat.S_IWUSR:
+            raise PermissionError(13, "Access is denied", str(dst))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+
+
+@pytest.mark.parametrize("name", sorted(PRESENT))
+def test_read_only_file_keeps_its_mode(env, name):
+    path = env.tsv.parent / name
+    mode = _read_only(path, PRESENT[name])
+    res = env.run(S01)
+    assert name in res.written
+    _check_merged(path)
+    assert stat.S_IMODE(path.stat().st_mode) == mode
+
+
+@pytest.mark.parametrize("name", sorted(PRESENT))
+def test_read_only_file_is_replaced_on_windows(env, monkeypatch, name):
+    path = env.tsv.parent / name
+    mode = _read_only(path, PRESENT[name])
+    _like_windows(monkeypatch)
+    res = env.run(S01)
+    assert name in res.written
+    _check_merged(path)
+    assert stat.S_IMODE(path.stat().st_mode) == mode
+    assert not list(path.parent.glob(".tmp-*"))
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_read_only_files_are_replaced_again_by_a_second_conversion(env, monkeypatch, windows):
+    modes = {p: _read_only(p, PRESENT[p.name]) for p in (env.tsv, env.json)}
+    if windows:
+        _like_windows(monkeypatch)
+    env.run(S01)
+    res = env.run("s,2,1,anat,T1w,02,,15,3", head=HEAD_W)
+    assert {"participants.tsv", "participants.json"} <= set(res.written)
+    assert "sub-02" in env.tsv.read_text() and "weight" in json.loads(env.json.read_text())
+    for path, mode in modes.items():
+        assert stat.S_IMODE(path.stat().st_mode) == mode
+
+
+@pytest.mark.parametrize("name", sorted(PRESENT))
+def test_read_only_file_is_kept_when_the_replace_fails_for_good(env, monkeypatch, name):
+    path = env.tsv.parent / name
+    mode = _read_only(path, PRESENT[name])
+    real = os.replace
+    refused = []
+
+    def replace(src, dst):
+        if os.path.basename(dst) == name:
+            refused.append(dst)
+            raise PermissionError(13, "Access is denied", str(dst))
+        real(src, dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(PermissionError):
+        env.run(S01)
+    assert len(refused) == 2
+    assert path.read_bytes() == PRESENT[name]
+    assert stat.S_IMODE(path.stat().st_mode) == mode
+    assert not list(path.parent.glob(".tmp-*"))
+
+
+@pytest.mark.parametrize("name", sorted(PRESENT))
+def test_refused_replace_of_a_link_leaves_the_mode_of_its_target(env, tmp_path, monkeypatch, name):
+    target = tmp_path / "annex-object"
+    mode = _read_only(target, PRESENT[name])
+    path = env.tsv.parent / name
+    path.symlink_to(target)
+    _like_windows(monkeypatch)
+    with pytest.raises(PermissionError):
+        env.run(S01)
+    assert path.is_symlink() and target.read_bytes() == PRESENT[name]
+    assert stat.S_IMODE(target.stat().st_mode) == mode
+    assert not list(path.parent.glob(".tmp-*"))
+
+
+@pytest.mark.parametrize("name", sorted(PRESENT))
+def test_link_that_takes_the_place_of_a_read_only_file_keeps_the_mode_of_its_target(
+        env, tmp_path, monkeypatch, name):
+    target = tmp_path / "annex-object"
+    mode = _read_only(target, PRESENT[name])
+    path = env.tsv.parent / name
+    _read_only(path, PRESENT[name])
+    real = os.replace
+    refused = []
+
+    def replace(src, dst):
+        if os.path.basename(dst) != name:
+            return real(src, dst)
+        refused.append(dst)
+        os.rename(dst, tmp_path / "moved-away")  # Windows renames a read-only file but does not remove it
+        os.symlink(target, dst)
+        raise PermissionError(13, "Access is denied", str(dst))
+
+    monkeypatch.setattr(os, "replace", replace)
+    with pytest.raises(PermissionError):
+        env.run(S01)
+    assert len(refused) == 1
+    assert path.is_symlink() and target.read_bytes() == PRESENT[name]
+    assert stat.S_IMODE(target.stat().st_mode) == mode
+    assert not list(path.parent.glob(".tmp-*"))
+
+
+@pytest.mark.parametrize("name", sorted(PRESENT))
+def test_link_that_takes_the_place_of_the_new_file_keeps_the_mode_of_its_target(
+        env, tmp_path, monkeypatch, name):
+    target = tmp_path / "annex-object"
+    target.write_bytes(PRESENT[name])
+    target.chmod(0o644)
+    mode = stat.S_IMODE(target.stat().st_mode)
+    path = env.tsv.parent / name
+    _read_only(path, PRESENT[name])
+    real = os.replace
+    swapped = []
+
+    def replace(src, dst):
+        real(src, dst)
+        if os.path.basename(dst) == name:
+            os.remove(dst)
+            os.symlink(target, dst)
+            swapped.append(dst)
+
+    monkeypatch.setattr(os, "replace", replace)
+    env.run(S01)
+    assert len(swapped) == 1
+    assert path.is_symlink() and target.read_bytes() == PRESENT[name]
+    assert stat.S_IMODE(target.stat().st_mode) == mode
 
 
 @pytest.mark.parametrize("existing", ["skip", "overwrite"])
@@ -227,8 +372,9 @@ def test_p10_dangling_link_is_left_untouched(env, tmp_path, name, existing):
     target = tmp_path / "not-fetched"
     path = env.tsv.parent / name
     path.symlink_to(target)
+    before = os.readlink(path)
     res = env.run(S01, existing=existing)
-    assert path.is_symlink() and path.readlink() == target and not target.exists()
+    assert path.is_symlink() and os.readlink(path) == before and not target.exists()
     assert name not in res.written
     assert any(w.startswith(f"{name}: left untouched") and "target is not there" in w
                for w in res.warnings)
