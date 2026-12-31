@@ -54,8 +54,42 @@ def cmd_helper(args: argparse.Namespace) -> int:
     return 0
 
 
+def _why(entry: dict) -> str:
+    """Why an output is incomplete: missing fields, or the rule its name breaks."""
+    text = ", ".join(entry["missing"])
+    return text if entry.get("rule") else f"missing: {text}"
+
+
+def _warning_lines(found: Any) -> List[str]:
+    """The warnings of a result, or those found before an error, one line each."""
+    return [w if str(w).startswith("warning") else f"warning: {w}" for w in getattr(found, "warnings", ())]
+
+
+def _check_scans(args: argparse.Namespace, schema: Any) -> tuple:
+    """``(problems, lines)`` of a dry run over the raw data; nothing is written.
+
+    One limit: whether a header value or unit survives the scan's converter hook shows only in the finished
+    image. No image is made here, so ``convert`` tells it.
+    """
+    import tempfile
+    from .convert import convert
+    from .plan import PlanError
+    with tempfile.TemporaryDirectory(prefix="brkraw-bids-") as tmp:
+        try:
+            res = convert(args.raw_root, args.sheet, Path(tmp) / "bids", dry_run=True, allow_incomplete=True,
+                          schema=schema, overlays=_overlays(args), context_map=args.context_map,
+                          presets=args.preset or ())
+        except PlanError as exc:
+            return exc.problems, _warning_lines(exc)
+    return [], _warning_lines(res) + [f"warning: incomplete {e['path']} ({_why(e)})" for e in res.incomplete]
+
+
 def cmd_check(args: argparse.Namespace) -> int:
     from .datasheet import check, read_datasheet
+    from .options import load_options
+    if args.context_map and not args.raw_root:
+        _err("--context-map needs --raw-root: a context map is evaluated for each scan")
+        return 2
     try:
         schema = _load_schema(args.schema)
         sheet = read_datasheet(args.sheet, schema)
@@ -64,13 +98,30 @@ def cmd_check(args: argparse.Namespace) -> int:
         return 2
     from .schema import apply_overlays
     schema = apply_overlays(schema, _overlays(args))
-    problems = check(sheet, schema, args.template or None)
+    problems: List[Any] = []
+    lines: List[str] = []
+    try:
+        if not args.context_map:  # a context map may give what the sheet leaves open
+            options = load_options(sheet, args.preset or ())
+            problems = check(sheet, schema, args.template or None) + options.problems
+            for path in options.files:
+                print(f"preset: {path}")
+        if args.raw_root and not any(p.level == "error" for p in problems):
+            more, lines = _check_scans(args, schema)
+            problems = problems + [p for p in more if p not in problems]
+    except (ValueError, FileNotFoundError) as exc:
+        for line in _warning_lines(exc):
+            print(line)
+        _err(str(exc))
+        return 2
+    shown = {str(p) for p in problems}
+    lines = [line for line in lines if line not in shown]
     for p in problems:
-        where = f"row {p.row}" if p.row is not None else "header"
-        col = f" [{p.column}]" if p.column else ""
-        print(f"{where}{col}: {p.level}: {p.message}")
+        print(f"{p.where}: {p.level}: {p.message}")
+    for line in lines:
+        print(line)
     errors = sum(1 for p in problems if p.level == "error")
-    warns = len(problems) - errors
+    warns = len(problems) - errors + len(lines)
     print(f"{len(sheet.rows)} rows checked: {errors} errors, {warns} warnings")
     return 1 if errors else 0
 
@@ -166,11 +217,20 @@ def cmd_contextmap(args: argparse.Namespace) -> int:
     if not args.no_hook_overlays:
         hook_maps, hook_specs = hook_files(schema)
     includes = hook_maps + ([user_map] if user_map is not None else [])
+    if any(v for r in sheet.rows if r.convert for v in r.options.values()):
+        print("warning: option:<name> columns are not part of a context map; "
+              "brkraw bids convert applies them, brkraw convert takes them as its own options")
     try:
+        naming = {}
+        if user_map is not None:
+            from brkraw.specs.context_map import load_context_map
+            from .usermap import map_entities, map_layout
+            user = load_context_map(user_map)
+            naming = {"map_entities": map_entities(user, schema), **map_layout(user)}
         out = Path(args.output)
         fallback = write_fallback_map(build_fallback_map(sheet, schema), out).resolve()
         maps = build_context_maps(sheet, schema, keep_site_fields=args.keep_site_fields, includes=includes,
-                                  fallback=fallback)
+                                  fallback=fallback, **naming)
         specs = build_metadata_specs(sheet, schema, hook_specs)
         map_paths = write_context_maps(maps, out, raw_name=raw.resolve().name)
         spec_paths = write_metadata_specs(specs, out)
@@ -236,8 +296,11 @@ def cmd_convert(args: argparse.Namespace) -> int:
                       allow_incomplete=args.allow_incomplete, schema=schema,
                       overlays=_overlays(args),
                       keep_site_fields=args.keep_site_fields, license=args.license,
-                      authors=args.author or None, context_map=args.context_map)
+                      authors=args.author or None, context_map=args.context_map,
+                      presets=args.preset or ())
     except PlanError as exc:
+        for line in _warning_lines(exc):
+            print(line)
         for p in exc.problems:
             text = str(p)
             print(text if text.startswith("error:") else f"error: {text}", file=sys.stderr)
@@ -246,27 +309,40 @@ def cmd_convert(args: argparse.Namespace) -> int:
         _err(f"internal error: {exc}")
         return 2
     except IncompleteError as exc:
+        for line in _warning_lines(exc):
+            print(line)
         lines = exc.lines()
         _err(lines[0])
         for line in lines[1:]:
             print(line, file=sys.stderr)
         return 1
     except (ValueError, FileNotFoundError) as exc:
+        for line in _warning_lines(exc):
+            print(line)
         _err(str(exc))
         return 2
-    for w in res.warnings:
-        print(w if str(w).startswith("warning") else f"warning: {w}")
+    for path in res.presets:
+        print(f"preset: {path}")
+    for line in _warning_lines(res):
+        print(line)
     if args.dry_run:
+        from .options import describe
         sys.stdout.write(format_plan(res.items))
+        for item in res.items if res.options else []:
+            if item.output is not None:
+                key = item.output.key
+                values = res.options.get(item.relpath)
+                print(f"options   {item.relpath} (scan {key[1]}, {key[0] or '.'}): "
+                      + (describe(values) if values else "brkraw's defaults"))
         for e in res.incomplete:
-            print(f"incomplete {e['path']} (missing: {', '.join(e['missing'])})")
+            print(f"incomplete {e['path']} ({_why(e)})")
         print("dry run, nothing written")
         return 1 if res.incomplete and not args.allow_incomplete else 0
     skipped = set(res.skipped)
     entries = [("written", f, "") for f in res.written]
     entries += [("skipped", f, res.skip_reasons.get(f, "")) for f in res.skipped]
     entries += [("pruned", f, "") for f in res.pruned]
-    entries += [("incomplete", e["path"], f"(missing: {', '.join(e['missing'])}); added to .bidsignore")
+    entries += [("incomplete", e["path"], f"({_why(e)}); added to .bidsignore")
                 for e in res.incomplete if e["path"] not in skipped]
     lw = max((len(k) for k, _, _ in entries), default=0)
     for kind, path, note in entries:
@@ -301,11 +377,19 @@ def register(subparsers: Any) -> argparse.ArgumentParser:
                    help="Ignore schema overlays of installed hooks.")
     h.set_defaults(func=cmd_helper)
 
-    c = sub.add_parser("check", help="Check a datasheet against the BIDS schema.")
+    c = sub.add_parser("check", help="Check a datasheet against the BIDS schema.",
+                       description="Check a datasheet against the BIDS schema. One limit: whether a header value or "
+                                   "unit survives the converter hook of a scan shows only in the finished image; "
+                                   "check makes no image, so brkraw bids convert reports it.")
     c.add_argument("sheet", help="Datasheet (.csv or .tsv).")
     c.add_argument("--schema", metavar="PATH", help="BIDS schema path (default: installed schema).")
     c.add_argument("--template", action="append", metavar="TPL",
                    help="Name/path template in use (repeatable); reports unused custom columns.")
+    c.add_argument("--preset", action="append", metavar="FILE",
+                   help="Preset file with conversion options (repeatable); brkraw-bids.yaml beside the sheet is read too.")
+    c.add_argument("--raw-root", metavar="DIR",
+                   help="Also check options (and --context-map) against the scans in this folder; writes nothing.")
+    c.add_argument("--context-map", metavar="FILE", help="User context map to check with --raw-root.")
     c.add_argument("--no-hook-overlays", action="store_true",
                    help="Ignore schema overlays of installed hooks.")
     c.set_defaults(func=cmd_check)
@@ -326,10 +410,15 @@ def register(subparsers: Any) -> argparse.ArgumentParser:
     v.add_argument("--author", action="append", metavar="NAME",
                    help="Author for dataset_description.json (repeatable).")
     v.add_argument("--allow-incomplete", action="store_true",
-                   help="Write outputs that miss required sidecar fields and list them in .bidsignore.")
+                   help="Write outputs that miss required sidecar fields or have a name BIDS does not allow, "
+                        "and list them in .bidsignore.")
     v.add_argument("--schema", metavar="PATH", help="BIDS schema path (default: installed schema).")
     v.add_argument("--context-map", metavar="FILE",
-                   help="User context map, included after the hook maps (the datasheet still wins).")
+                   help="User context map: skip, split, name scans and set sidecar fields as in "
+                        "brkraw convert -M (a filled datasheet cell still wins).")
+    v.add_argument("--preset", action="append", metavar="FILE",
+                   help="Preset file with conversion options of brkraw (repeatable, a later one wins); "
+                        "brkraw-bids.yaml beside the sheet is read first.")
     v.add_argument("--validate", action="store_true",
                    help="Run bids-validator-deno on the BIDS root after the convert.")
     v.add_argument("--no-hook-overlays", action="store_true",

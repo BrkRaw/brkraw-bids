@@ -22,7 +22,7 @@ from typing import Any, Dict, Iterable, List, Optional, Tuple, Union
 from .mrs import MISSING_HOOK_MESSAGE, mrs_hook_installed
 from .schema import BidsSchema
 
-__all__ = ["Datasheet", "Problem", "Row", "check", "convert_enabled", "planned_filename",
+__all__ = ["Datasheet", "OPTION_PREFIX", "Problem", "Row", "check", "convert_enabled", "planned_filename",
            "read_datasheet"]
 
 FIXED_COLUMNS = ("Source", "ScanID", "RecoID", "DataType", "Suffix", "Convert", "Note")
@@ -30,6 +30,7 @@ _CONVERT_VALUES = {"": True, "yes": True, "no": False}
 _TEMPLATE_RE = re.compile(r"\{bids\.([A-Za-z0-9_\-]+)")
 _PARTICIPANT = "participant:"
 _SIDECAR = "sidecar:"
+OPTION_PREFIX = "option:"  # a conversion option of brkraw, judged in brkraw_bids.options
 
 
 def convert_enabled(text: str) -> bool:
@@ -44,11 +45,18 @@ class Problem:
     message: str
     level: str = "error"  # "error" or "warning"
     kind: str = ""  # optional tag, e.g. "mrs-hook" (not a datasheet error for planning)
+    file: str = ""  # place in another file than the datasheet, e.g. "brkraw-bids.yaml line 3"
+
+    @property
+    def where(self) -> str:
+        """``row N [column]``, ``header [column]`` or the place in another file."""
+        if self.file:
+            return self.file
+        where = f"row {self.row}" if self.row is not None else "header"
+        return where + (f" [{self.column}]" if self.column else "")
 
     def __str__(self) -> str:
-        where = f"row {self.row}" if self.row is not None else "header"
-        col = f" [{self.column}]" if self.column else ""
-        return f"{self.level}: {where}{col}: {self.message}"
+        return f"{self.level}: {self.where}: {self.message}"
 
 
 @dataclass
@@ -64,6 +72,13 @@ class Row:
     suffix: str
     convert_text: str = ""
     embedded: bool = False  # an mrsref row on the scan of an mrs row: the scan's embedded water reference
+    options: Dict[str, str] = field(default_factory=dict)  # option:<name> cells
+    # set only when a user context map decides about the row (brkraw_bids.usermap)
+    part: Optional[Dict[str, Any]] = None  # one split part of the scan
+    part_no: Optional[int] = None  # its number, from 1
+    path: Optional[str] = None  # output path without extension that BIDS does not allow
+    pack_paths: Optional[List[str]] = None  # paths of the slice packs from the map's layout_template
+    rule: str = ""  # the BIDS rule that path or pack_paths breaks
 
     @property
     def convert(self) -> bool:
@@ -71,8 +86,9 @@ class Row:
 
     @property
     def uid(self) -> Tuple[str, ...]:
-        """Identity of the output: the row key; an embedded reference row adds ``"ref"``."""
-        return self.key + ("ref",) if self.embedded else self.key
+        """Identity of the output: the row key; an embedded reference row adds ``"ref"``, a split part its number."""
+        uid: Tuple[str, ...] = self.key + ("ref",) if self.embedded else self.key
+        return uid if self.part_no is None else uid + (f"part-{self.part_no}",)
 
 
 @dataclass
@@ -114,7 +130,7 @@ def read_datasheet(path: Union[str, Path], schema: Optional[BidsSchema] = None) 
             raise ValueError(f"{p}: empty datasheet (no header row)") from None
         sheet = Datasheet(path=p, headers=headers)
         for h in headers:
-            if h in FIXED_COLUMNS or h.startswith((_PARTICIPANT, _SIDECAR)):
+            if h in FIXED_COLUMNS or h.startswith((_PARTICIPANT, _SIDECAR, OPTION_PREFIX)):
                 continue
             if h in entity_keys:
                 sheet.entity_columns.append(h)
@@ -138,6 +154,7 @@ def _make_row(lineno: int, raw: Dict[str, str], headers: List[str]) -> Row:
     participant: Dict[str, str] = {}
     sidecar: Dict[str, str] = {}
     custom: Dict[str, str] = {}
+    options: Dict[str, str] = {}
     for h in headers:
         if h in FIXED_COLUMNS:
             continue
@@ -146,6 +163,8 @@ def _make_row(lineno: int, raw: Dict[str, str], headers: List[str]) -> Row:
             participant[h[len(_PARTICIPANT):]] = val
         elif h.startswith(_SIDECAR):
             sidecar[h[len(_SIDECAR):]] = val
+        elif h.startswith(OPTION_PREFIX):
+            options[h[len(OPTION_PREFIX):]] = val
         else:
             # class 1 vs 4 is decided by the caller through Datasheet columns
             entities[h] = val
@@ -160,6 +179,7 @@ def _make_row(lineno: int, raw: Dict[str, str], headers: List[str]) -> Row:
         datatype=get("DataType"),
         suffix=get("Suffix"),
         convert_text=get("Convert"),
+        options=options,
     )
 
 
@@ -294,7 +314,7 @@ def check(
         if not row.suffix:
             add(n, "Suffix", "missing Suffix")
             continue
-        if row.datatype == "extra":
+        if row.datatype == "extra" or row.path is not None:
             continue
         if not schema.is_known(row.datatype, row.suffix) and \
                 schema.overlay_source(row.datatype, row.suffix) is None:
@@ -335,6 +355,14 @@ def check(
             add(n, None, f"file name {name} is also produced by row {seen_names[nkey][0]}")
         else:
             seen_names[nkey] = (n, name)
+
+    from .contextmap import map_name_conflicts  # it imports this module
+    studies: Dict[str, int] = {}
+    for row in datasheet.rows:
+        if row.convert:
+            studies.setdefault(row.key[0], row.number)
+    for study, text in map_name_conflicts(studies):
+        add(studies[study], "Source", text)
 
     used = set()
     for t in templates or ():

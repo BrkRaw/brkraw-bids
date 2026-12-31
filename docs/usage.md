@@ -55,10 +55,20 @@ datasheet still wins. The same flag exists on `brkraw bids convert`.
 
 ### Reuse with brkraw convert -M
 
-The maps in `code/brkraw-bids/` are ordinary brkraw context maps. To convert
-other data the same way with core brkraw, pass one with `brkraw convert -M`,
-for example `brkraw convert <study> -M <bids_root>/code/brkraw-bids/<source>.yaml`.
-Keep `_fallback.yaml` in the same folder, because maps include it by file name.
+The maps in `code/brkraw-bids/` are ordinary brkraw context maps. Passed to
+core brkraw with `brkraw convert -M`, they give the same folder structure and
+file names, for example
+`brkraw convert <study> -M <bids_root>/code/brkraw-bids/<source>.yaml -o <folder> -c`
+(`-c` writes JSON sidecars). Keep `_fallback.yaml` in the same folder, because
+maps include it by file name. An embedded `mrsref` row is not part of the
+maps, so core brkraw does not write its reference file.
+
+The sidecars written by `brkraw convert -M` are not BIDS sidecars. In core
+brkraw the metadata spec is chosen by its config rules, not by the context map,
+which only sets or removes sidecar fields after it. The sidecar content
+therefore follows brkraw's own metadata rules, not the BIDS metadata specs or
+schema. This is enough for cases that need no BIDS. To make a BIDS dataset,
+with BIDS metadata specs and schema applied, use `brkraw bids convert`.
 
 ## Subcommands
 
@@ -207,8 +217,12 @@ and you answer `y` (overwrite), `n` (skip), `a` (overwrite all remaining), `s`
 A datasheet with check errors stops the run before anything is written; every
 problem is printed to stderr and the exit code is 1.
 
-What it writes (existing dataset files are kept unless the mode is
-`overwrite`): `dataset_description.json` (Name is the folder name, BIDSVersion
+What it writes (an existing `dataset_description.json` or `README` is kept
+unless the mode is `overwrite`, apart from the given keys described under
+"dataset_description.json"; `participants.tsv` and `participants.json` are
+merged in every mode, see "participants.tsv and participants.json";
+`.bidsignore` is merged and the datasheet copy follows the sheet):
+`dataset_description.json` (Name is the folder name, BIDSVersion
 from the schema, DatasetType `raw`, GeneratedBy brkraw-bids), `README`,
 `participants.tsv`, `participants.json`, `.bidsignore`, a copy of the
 datasheet as `.brkraw-bids/datasheet.csv` (or `.tsv`), and for each planned
@@ -243,6 +257,34 @@ Refusals before anything is written (0.1.1):
 
 After a normal run convert prints counts and, unless `--validate` was given,
 `Validate with: brkraw bids validate <BIDS_ROOT>`.
+
+#### participants.tsv and participants.json
+
+A missing file is written from the converting rows of the sheet. An existing
+file is merged with them in every mode (`ask`, `skip`, `overwrite`); it is not
+written when nothing changes, and `--dry-run` writes nothing.
+
+`participants.tsv`:
+
+- A subject of the sheet that has no line gets one at the end. A
+  `participant:<Column>` column that the file does not have is added at the
+  end, with `n/a` in the lines that get no value.
+- A non-empty value of the sheet replaces the value of that subject and column.
+  An empty cell of the sheet clears nothing.
+- No line and no column is removed or reordered, so subjects of earlier runs
+  and columns written by hand stay.
+
+`participants.json`: descriptions are added for keys that the file does not
+have. Existing entries, including descriptions written by hand, are not
+changed.
+
+A file that cannot be read is left untouched with a warning, and the run goes
+on. This covers a git-annex link whose content is not there (fetch it and run
+again), a `participants.tsv` that is not UTF-8, does not start with the column
+`participant_id`, repeats a column or a subject, or has a line with a different
+number of cells than the header, and a `participants.json` that is not a JSON
+object. When a change is written, a link with content or a read-only file is
+replaced by a regular file; the target of the link is not changed.
 
 #### dataset_description.json
 

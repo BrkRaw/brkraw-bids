@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
-from .datasheet import Datasheet, Problem, Row, check
+from .datasheet import OPTION_PREFIX, Datasheet, Problem, Row, check
 from .schema import BidsSchema, apply_overlays
 
 __all__ = ["Plan", "PlanError", "PlanItem", "PlannedOutput", "format_plan", "load_state",
@@ -65,11 +65,14 @@ class Plan:
     warnings: List[Problem] = field(default_factory=list)
 
     def compare(self, state: Dict[str, Any], *, spec_version: str,
-                context_hashes: Optional[Dict[str, str]] = None) -> List[PlanItem]:
+                context_hashes: Optional[Dict[str, str]] = None,
+                options: Optional[Dict[str, Dict[str, Any]]] = None) -> List[PlanItem]:
         """Compare the plan with the recorded state.
 
         ``context_hashes`` (relpath -> fingerprint of the generated context map and metadata
         spec behind an output) marks an output changed when its recorded hash differs.
+        ``options`` (relpath -> the ``options`` and ``split`` entries of its record, absent
+        without any) marks an output changed when its image was made with other options.
         """
         recorded = dict((state or {}).get("outputs", {}))
         items: List[PlanItem] = []
@@ -98,6 +101,9 @@ class Plan:
                 changes.append("spec_version")
             if context_hashes is not None and rec.get("context_hash", "") != context_hashes.get(out.relpath, ""):
                 changes.append("context_map")
+            if options is not None and options.get(out.relpath, {}) != {
+                    k: rec[k] for k in ("options", "split") if rec.get(k)}:
+                changes.append("options")
             if rec.get("schema_version") != self.schema_version:
                 changes.append("schema_version")
             expected = list(rec.get("files") or out.files)
@@ -130,7 +136,8 @@ def load_state(bids_root: Union[str, Path]) -> Dict[str, Any]:
 
 
 def _row_hash(row: Row) -> str:
-    pairs = sorted((str(k), str(v)) for k, v in row.raw.items())
+    # option columns are compared by their effect (Plan.compare), so a new empty one changes no row
+    pairs = sorted((str(k), str(v)) for k, v in row.raw.items() if not str(k).startswith(OPTION_PREFIX))
     blob = json.dumps(pairs, ensure_ascii=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode("utf-8")).hexdigest()
 
@@ -148,6 +155,10 @@ def _plan_row(row: Row, schema: BidsSchema) -> Tuple[Optional[PlannedOutput], Op
     ses = row.entities.get("ses", "")
     if not sub:
         return None, Problem(row.number, "sub", "missing entity 'sub'")
+    path = getattr(row, "path", None)  # only a user context map sets it
+    if path is not None:
+        extras = [f"{path}.bval", f"{path}.bvec"] if (row.datatype, row.suffix) == ("dwi", "dwi") else []
+        return PlannedOutput(row.uid, f"{path}.nii.gz", f"{path}.json", extras, "nonstandard", _row_hash(row)), None
     if row.datatype == "extra":
         kind = "extra"
     elif schema.is_known(row.datatype, row.suffix):
@@ -211,6 +222,8 @@ def make_plan(
             errors.append(prob)
             continue
         plan.outputs.append(out)
+        if row.path is not None:
+            continue  # convert lists the exact files in .bidsignore
         if out.kind == "nonstandard":
             suffixes.add(row.suffix)
         elif out.kind == "overlay":

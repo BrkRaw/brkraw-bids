@@ -90,6 +90,15 @@ def test_check_exit_codes(tmp_path, capsys):
     assert "row 2 [Convert]: error: invalid value" in out
 
 
+def test_check_help_names_what_only_convert_can_tell(capsys):
+    with pytest.raises(SystemExit) as done:
+        run(["bids", "check", "--help"])
+    assert done.value.code == 0
+    text = " ".join(capsys.readouterr().out.split())  # argparse wraps to the width of the terminal
+    assert ("whether a header value or unit survives the converter hook of a scan shows only in the finished image; "
+            "check makes no image, so brkraw bids convert reports it") in text
+
+
 def test_append_counts_empty_convert_for_runs(tmp_path, fake, sch):
     root = one_study(tmp_path, fake)
     out = tmp_path / "d.csv"

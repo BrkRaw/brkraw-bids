@@ -20,13 +20,14 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 import yaml
 
 from .datasheet import Datasheet, Row, convert_sidecar_value
+from .paths import FALLBACK_NAME, map_file_name, spec_file_name
 from .schema import BidsSchema
 
 __all__ = ["build_context_maps", "write_context_maps", "build_fallback_map", "write_fallback_map", "FALLBACK_NAME", "build_metadata_specs",
-           "write_metadata_specs", "missing_required_fields", "source_filename", "hook_files"]
+           "write_metadata_specs", "missing_required_fields", "source_filename", "hook_files",
+           "map_name_conflicts"]
 
 SITE_FIELDS = ("InstitutionName", "DeviceSerialNumber")
-FALLBACK_NAME = "_fallback"
 SPECS_DIR = Path(__file__).parent / "specs"
 TRANSFORMS = Path(__file__).parent / "transforms" / "bids.py"
 CHUNK_PREFIX = "chunk_prefix"  # bids field holding "_chunk-" for rows that may get a slice pack chunk
@@ -62,6 +63,25 @@ def source_filename(source: str, raw_name: Optional[str] = None) -> str:
     if source in ("", "."):
         return raw_name or "study"
     return source.replace("/", "_").replace("\\", "_")
+
+
+def map_name_conflicts(sources: Iterable[str], raw_name: Optional[str] = None) -> List[Tuple[str, str]]:
+    """``(study, sentence)`` for each study whose map would get the file name of an earlier one.
+
+    Names that differ only in upper and lower case are one name on many disks. Without ``raw_name``
+    the raw root itself ("" and ".") is not looked at: its folder name is not known then.
+    """
+    seen: Dict[str, str] = {}
+    found: List[Tuple[str, str]] = []
+    for source in dict.fromkeys(sources):
+        if raw_name is None and source in ("", "."):
+            continue
+        name = map_file_name(source_filename(source, raw_name))
+        first = seen.setdefault(name.casefold(), source)
+        if first != source:
+            found.append((source, f"studies '{first}' and '{source}' would both get the context map file {name}: "
+                                  "rename one of them or convert them into separate datasets"))
+    return found
 
 
 def _kind(row: Row, schema: BidsSchema) -> str:
@@ -125,6 +145,9 @@ def build_context_maps(
     keep_site_fields: bool = False,
     includes: Sequence[PathLike] = (),
     fallback: Optional[PathLike] = None,
+    map_entities: Sequence[str] = (),
+    layout_template: Optional[str] = None,
+    on_collision: Optional[str] = None,
 ) -> Dict[str, dict]:
     """One context map (a dict, ready for YAML) per Source of the converted rows.
 
@@ -133,9 +156,15 @@ def build_context_maps(
     ``build_fallback_map``) that map is included first, below every other map, and the
     generated sidecar lists carry no fallback item; without it each list ends with
     ``{from: <Field>}`` (standalone use). Raises ValueError on a sidecar type error.
+
+    ``map_entities`` are entities a user map may set: they join the file name template.
+    ``layout_template`` and ``on_collision`` of a user map replace the generated ones; custom
+    columns that template uses as ``{bids.<name>}`` are then written to the map too.
     """
     order = schema.entity_order()
     columns = [c for c in sheet.entity_columns]
+    named = columns + [e for e in map_entities if e not in columns]
+    custom = [c for c in sheet.custom_columns if f"{{bids.{c}}}" in (layout_template or "").replace(" ", "")]
     by_source: Dict[str, List[Row]] = {}
     for row in sheet.rows:
         if row.convert and not row.embedded:
@@ -154,6 +183,8 @@ def build_context_maps(
                 put(key, row, row.entities.get(key, ""))
             put("datatype", row, row.datatype)
             put("suffix", row, row.suffix)
+            for key in custom:
+                put(key, row, row.custom.get(key, ""))
             if _chunk_allowed(row, schema):
                 put(CHUNK_PREFIX, row, "_chunk-")
         has_pack = CHUNK_PREFIX in bids
@@ -196,8 +227,8 @@ def build_context_maps(
         chain = ([fallback] if fallback is not None else []) + list(includes)
         if chain:
             meta["include"] = [str(p) for p in chain]
-        meta["layout_template"] = _layout_template(columns, order, has_pack)
-        meta["on_collision"] = "error"
+        meta["layout_template"] = layout_template or _layout_template(named, order, has_pack)
+        meta["on_collision"] = on_collision or "error"
         cmap: Dict[str, Any] = {"__meta__": meta, "bids": namespace, "convert": convert_items}
         if sidecar_map:
             cmap["sidecar"] = sidecar_map
@@ -241,12 +272,17 @@ def write_context_maps(maps: Dict[str, dict], dest_dir: PathLike, *, raw_name: O
     """Write ``<source name>.yaml`` per map into ``dest_dir``; returns the paths.
 
     The source "" or "." is named after ``raw_name`` (the raw root's folder name).
+    ``paths.map_file_name`` keeps a study's file apart from our own names. Two studies with one
+    file name are a ValueError before anything is written.
     """
+    conflicts = map_name_conflicts(maps, raw_name or source_filename(""))
+    if conflicts:
+        raise ValueError("; ".join(text for _, text in conflicts))
     dest = Path(dest_dir)
     dest.mkdir(parents=True, exist_ok=True)
     paths: List[Path] = []
     for source, cmap in maps.items():
-        path = dest / f"{source_filename(source, raw_name)}.yaml"
+        path = dest / map_file_name(source_filename(source, raw_name))
         path.write_text(_dump(cmap), encoding="utf-8")
         paths.append(path)
     return paths
@@ -353,7 +389,7 @@ def write_metadata_specs(specs: Dict[str, dict], dest_dir: PathLike) -> List[Pat
     dest.mkdir(parents=True, exist_ok=True)
     paths: List[Path] = []
     for datatype, spec in specs.items():
-        path = dest / f"metadata_bids_{datatype}.yaml"
+        path = dest / spec_file_name(datatype)
         path.write_text(_dump(spec), encoding="utf-8")
         paths.append(path)
     return paths
