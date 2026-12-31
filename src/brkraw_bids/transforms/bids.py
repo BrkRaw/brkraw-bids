@@ -322,3 +322,30 @@ def voxel_size_mm(value):
         return None
     first = values[:3]
     return first if all(v > 0 for v in first) else None
+
+
+def omit_zero_time(value):
+    """A time (one value, or a list) as it is; None when it is or holds 0 (no echo time to tell)."""
+    if any(_to_float(item) == 0 for item in _as_list(value)):
+        return None
+    return value
+
+
+def series_repetition_time(value, method, repetitions, npro, spoke_tr, old_spoke_tr, visu_tr):
+    """RepetitionTime (s) of a SORDINO or ZTE series: NPro x the TR of one spoke (ms).
+
+    ``value`` (the TR of the sequence) is kept for other methods and for one volume. None without
+    NPro: the spoke TR is never the TR of a series.
+    """
+    name = (strip_bruker_string(method) or "").lower()
+    volumes = _first_float(repetitions)
+    if ("sordino" not in name and "zte" not in name) or volumes is None or volumes <= 1:
+        return value
+    spokes = _first_float(npro)
+    if spokes is None or spokes <= 0:
+        return None
+    for tr in (spoke_tr, old_spoke_tr, visu_tr):
+        number = _first_float(tr)
+        if number is not None and number > 0:
+            return spokes * number / 1000.0
+    return None

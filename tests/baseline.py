@@ -2,6 +2,10 @@
 
 The lists were made with the code of commit 4425ae0 on the synthetic study. To make them again, unpack
 that commit somewhere and run ``PYTHONPATH=<it>/src:tests python tests/baseline.py`` with brkraw 0.6.1.
+
+Newer than 0.1.2rc1, made in the same way with the code of 0.1.2: ``code/brkraw-bids/metadata_bids_*.yaml``,
+whose rules leave out an EchoTime of 0 and (func) give a SORDINO or ZTE series the RepetitionTime of a
+volume, and ``.brkraw-bids/state.json``, which holds the fingerprints of these files. Nothing else in them differs.
 """
 
 import gzip
@@ -110,14 +114,14 @@ HASHES = \
 {'map': {'.bidsignore': 'b2a738325bdb314796e9c0584693c553b0358d895a3deb2c870d2adb7fbaac19',
          '.brkraw-bids/datasheet.csv': '03719ab884013801af1e8c3e1eb46a66bbacfc42771d0172f537ebd6073e4902',
          '.brkraw-bids/report.json': '6a6225a95f36ec4759cec4ee6b5f05855962f2da4024ae3327e7fed707e71ceb',
-         '.brkraw-bids/state.json': 'f9927adfbbec48a289472e4e6320ed06ca3158f399cd0671a43ff67b6b85a826',
+         '.brkraw-bids/state.json': '398b4112ac5317f1f12c561423b8e9da84996df3717649aedd5880020e64709b',
          'README': '07c19c0d8c264adcc4945ce9b649e2b1f138ff5625004bac3fb91220cd5753e5',
          'code/brkraw-bids/_fallback.yaml': 'd70f1fe6b96ed2379cb3838c1f2da2ff3d93c31f92508589149ec9878e689dd2',
-         'code/brkraw-bids/metadata_bids_anat.yaml': '31489b4f3f802ec7dc26b42e9383c4d551576f4c586f306dffcb27f95b9ce7b9',
-         'code/brkraw-bids/metadata_bids_dwi.yaml': '728f10c33295f1490856b9331b9c0af1ee353543d489a8ad1705035c95b055ee',
-         'code/brkraw-bids/metadata_bids_extra.yaml': '49cfe9bc39fb2c8aad33e790fafb4fe61a0b864f0f3fbc04576ba4512bc88607',
-         'code/brkraw-bids/metadata_bids_func.yaml': '149e13abaf5373b40d2595aa9f7baffea749de9de58026f743506f1a3691cd20',
-         'code/brkraw-bids/metadata_bids_mrs.yaml': '6c7b16e458f1f705d3b3b8dd1419294fc337706d12d5cc8819cacadf18215226',
+         'code/brkraw-bids/metadata_bids_anat.yaml': 'a35d5882145bcbe5ae7350ab10171615c8805c0c1cbb3e15ffa6d5c0c540a35b',
+         'code/brkraw-bids/metadata_bids_dwi.yaml': '403624d9adebd869c957b1544392824594e4fba4801cbb31b316b9fc64dfaa6b',
+         'code/brkraw-bids/metadata_bids_extra.yaml': '9571906f1d63587e8ea46163b44e9bb8215a9fa1e628f43987eae9cb484dcefc',
+         'code/brkraw-bids/metadata_bids_func.yaml': 'b22a0f6f70115e5849c489da21310a8cb3aed6ed22ab8e51c52b8d6a5bbccaf3',
+         'code/brkraw-bids/metadata_bids_mrs.yaml': '655a1118795fc1fdd4bd4cc5ef1972616b4cb3f0aaa7640cff75dcde40ea5ef1',
          'code/brkraw-bids/s.yaml': '218f5c0fa741db1d1730b004310568db92f20b4811260eaac4b15f7011a6c82e',
          'dataset_description.json': '64ee52e4e893fa847c48fb4b1696fc88076b28b9e5baf04646ed1de52ea01ba6',
          'participants.json': '874a67c209e7315c80592e3dec96288d915c07a0825243f806bf32a3fe486fd2',
@@ -141,14 +145,14 @@ HASHES = \
  'plain': {'.bidsignore': 'b2a738325bdb314796e9c0584693c553b0358d895a3deb2c870d2adb7fbaac19',
            '.brkraw-bids/datasheet.csv': '03719ab884013801af1e8c3e1eb46a66bbacfc42771d0172f537ebd6073e4902',
            '.brkraw-bids/report.json': '6a6225a95f36ec4759cec4ee6b5f05855962f2da4024ae3327e7fed707e71ceb',
-           '.brkraw-bids/state.json': 'a3b0f9925149184fe32d821205a1be7070f7a08b43e533891acecfa1bdd42851',
+           '.brkraw-bids/state.json': 'b4508a179f0c81fa76ab387cba6f490137630cf1028e83aef0fe67b1d1ff02e6',
            'README': '07c19c0d8c264adcc4945ce9b649e2b1f138ff5625004bac3fb91220cd5753e5',
            'code/brkraw-bids/_fallback.yaml': 'd70f1fe6b96ed2379cb3838c1f2da2ff3d93c31f92508589149ec9878e689dd2',
-           'code/brkraw-bids/metadata_bids_anat.yaml': '31489b4f3f802ec7dc26b42e9383c4d551576f4c586f306dffcb27f95b9ce7b9',
-           'code/brkraw-bids/metadata_bids_dwi.yaml': '728f10c33295f1490856b9331b9c0af1ee353543d489a8ad1705035c95b055ee',
-           'code/brkraw-bids/metadata_bids_extra.yaml': '49cfe9bc39fb2c8aad33e790fafb4fe61a0b864f0f3fbc04576ba4512bc88607',
-           'code/brkraw-bids/metadata_bids_func.yaml': '149e13abaf5373b40d2595aa9f7baffea749de9de58026f743506f1a3691cd20',
-           'code/brkraw-bids/metadata_bids_mrs.yaml': '6c7b16e458f1f705d3b3b8dd1419294fc337706d12d5cc8819cacadf18215226',
+           'code/brkraw-bids/metadata_bids_anat.yaml': 'a35d5882145bcbe5ae7350ab10171615c8805c0c1cbb3e15ffa6d5c0c540a35b',
+           'code/brkraw-bids/metadata_bids_dwi.yaml': '403624d9adebd869c957b1544392824594e4fba4801cbb31b316b9fc64dfaa6b',
+           'code/brkraw-bids/metadata_bids_extra.yaml': '9571906f1d63587e8ea46163b44e9bb8215a9fa1e628f43987eae9cb484dcefc',
+           'code/brkraw-bids/metadata_bids_func.yaml': 'b22a0f6f70115e5849c489da21310a8cb3aed6ed22ab8e51c52b8d6a5bbccaf3',
+           'code/brkraw-bids/metadata_bids_mrs.yaml': '655a1118795fc1fdd4bd4cc5ef1972616b4cb3f0aaa7640cff75dcde40ea5ef1',
            'code/brkraw-bids/s.yaml': '26fb6d2cb0a09576113e68c3440a22c5c79dbded6a8d941bea8b84f608abff35',
            'dataset_description.json': '64ee52e4e893fa847c48fb4b1696fc88076b28b9e5baf04646ed1de52ea01ba6',
            'participants.json': '874a67c209e7315c80592e3dec96288d915c07a0825243f806bf32a3fe486fd2',

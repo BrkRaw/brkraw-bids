@@ -345,6 +345,32 @@ def _wanted_fields(schema: BidsSchema, rows: Sequence[Row]) -> Optional[set]:
     return wanted if known else None
 
 
+def _then(rule: Dict[str, Any], transform: str) -> Dict[str, Any]:
+    """``rule`` with ``transform`` applied after its own."""
+    own = rule.get("transform")
+    chain = [] if own is None else [own] if isinstance(own, str) else list(own)
+    return {**rule, "transform": chain + [transform]}
+
+
+def _series_time(rule: Dict[str, Any]) -> Dict[str, Any]:
+    """``rule`` for RepetitionTime, replaced by NPro x spoke TR for a SORDINO or ZTE series.
+
+    The rule's own result is the input ``value``, kept for every other scan. A rule made of
+    ``inputs`` cannot be nested in another and stays as it is.
+    """
+    if "inputs" in rule:
+        return rule
+
+    def method(key: str) -> Dict[str, Any]:
+        return {"sources": [{"file": "method", "key": key}]}
+
+    return {"inputs": {"value": dict(rule), "method": method("Method"), "repetitions": method("PVM_NRepetitions"),
+                       "npro": method("NPro"), "spoke_tr": method("PVM_RepetitionTime"),
+                       "old_spoke_tr": method("RepetitionTime"),
+                       "visu_tr": {"sources": [{"file": "visu_pars", "key": "VisuAcqRepetitionTime"}]}},
+            "transform": "series_repetition_time"}
+
+
 def build_metadata_specs(
     sheet: Datasheet,
     schema: BidsSchema,
@@ -357,6 +383,9 @@ def build_metadata_specs(
     keeps every bids-base field; fields the schema does not know are dropped). Fields
     defined by a hook spec are always taken and win over bids-base; a later hook
     spec wins over an earlier one.
+
+    On top of either: an EchoTime of 0 is left out, and the RepetitionTime of a func SORDINO
+    or ZTE series is that of a volume.
     """
     hooks: List[Tuple[Dict[str, Any], List[str]]] = [_flatten_spec(Path(p)) for p in hook_specs]
     specs: Dict[str, dict] = {}
@@ -367,6 +396,10 @@ def build_metadata_specs(
         for hook_fields, hook_tr in hooks:
             fields.update(hook_fields)
             transforms = transforms + hook_tr
+        if "EchoTime" in fields:
+            fields["EchoTime"] = _then(fields["EchoTime"], "omit_zero_time")
+        if datatype == "func" and "RepetitionTime" in fields:
+            fields["RepetitionTime"] = _series_time(fields["RepetitionTime"])
         unique: List[str] = []
         for t in transforms:
             if t not in unique:

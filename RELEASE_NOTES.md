@@ -24,6 +24,17 @@ Date: 2026-12-26
   content is not there, is left alone with a warning. When a change is needed,
   a link with content or a read-only file is replaced by a regular file; the
   link target is not changed.
+- A sidecar has no `EchoTime` when the echo time in the header is 0 (SORDINO
+  and ZTE scans), also when the metadata spec of a hook gives it, because the
+  BIDS validator reports `EchoTime: 0` as an error. A value typed into the
+  datasheet is written as typed.
+- A scan with raw data only and no converter hook is left out with the reason,
+  and the other scans are converted (before, brkraw 0.6.2 stopped the whole
+  run).
+- `RepetitionTime` of a func SORDINO or ZTE series with more than one volume is
+  `NPro` x `PVM_RepetitionTime` (before: the TR of one spoke). Without `NPro`
+  it is left out with a warning. `convert --existing overwrite` renews the
+  sidecars of a dataset that is already there.
 
 # Release v0.1.1
 

@@ -35,6 +35,7 @@ from .paths import CODE_RELDIR, FALLBACK_NAME, OPTIONS_FILE, spec_file_name
 from .plan import (STATE_RELPATH, STATE_VERSION, Plan, PlanError, PlanItem, PlannedOutput, load_state,
                    make_plan)
 from .schema import BidsSchema, apply_overlays, load_bids_schema
+from .sordino import lacks_npro
 from .usermap import (References, Told, apply_user_map, map_entities, map_layout, name_the_map, needs_scans,
                       unread_everywhere)
 
@@ -787,6 +788,7 @@ class _Run:
         self.mrs_hook = mrs_hook_installed()
         self.nodata: set = set()
         self.no_reference: Dict[Tuple[str, ...], str] = {}
+        self.no_image: Dict[Tuple[str, ...], str] = {}  # row uid -> why nothing can be converted
         self.fallback_path: Optional[Path] = None
         self.source_hash: Dict[str, str] = {}
         self.maps: Dict[str, Dict[str, Any]] = {}
@@ -1147,6 +1149,7 @@ def _convert(
 
     _check_raw_content(run, raw, rows, existing, dry_run)
     _check_scan_datatypes(run, raw, rows)
+    _leave_out_imageless(run, raw, rows)
     _check_options(run, raw, rows)
     incomplete_rows = _preflight(run, raw, rows)
     incomplete_rows.extend(_name_preflight(run, rows))
@@ -1210,6 +1213,10 @@ def _convert(
             break
         if item.status == "unchanged" or item.status == "orphan":
             continue
+        if item.output.key in run.no_image:
+            res.skipped.append(item.relpath)
+            res.skip_reasons[item.relpath] = run.no_image[item.output.key]
+            continue
         if item.status == "changed":
             verdict = decide(item)
             if verdict == "q":
@@ -1272,6 +1279,44 @@ def _open_sources(loaders: Dict[str, Any], raw: Path, sheet: Datasheet) -> None:
                                for r in sheet.rows if r.convert and r.key[0] in failed])
 
 
+def _raw_data_only(loader: Any, row: Row) -> bool:
+    """Whether the scan holds no image of the scanner and brkraw finds no converter hook that makes one."""
+    try:
+        scan = loader.get_scan(int(row.key[1]))
+    except KeyError:  # brkraw 0.6.1 leaves such a scan out of the study; a scan that is not there is another matter
+        study = getattr(loader, "_study", None)
+        folder = "/".join(p for p in (getattr(study, "relroot", ""), row.key[1]) if p)
+        return study is not None and study.fs.exists(f"{folder}/method")
+    except Exception:
+        return False  # an unreadable scan is reported by the writer
+    if getattr(scan, "raw_only", False) is not True:
+        return False
+    from brkraw.apps.loader.helper import hook_declares_raw_support
+    hook_name(loader, row)  # binds the hook
+    return not hook_declares_raw_support(scan)
+
+
+def _leave_out_imageless(run: "_Run", raw: Path, rows: Dict[Tuple[str, ...], Row]) -> None:
+    """Mark the rows to be written whose scan has neither a converter hook nor an image; the others are converted."""
+    for item in run.res.items:
+        out = item.output
+        row = rows.get(out.key) if out is not None else None
+        if out is None or row is None or item.status not in ("new", "changed"):
+            continue
+        try:
+            loader = run.loader(raw, row.key[0])
+        except Exception:
+            continue  # reported by _check_raw_content
+        if not _raw_data_only(loader, row):
+            continue
+        why = (f"scan {row.key[1]} of sub-{_label(row.entities.get('sub', ''))}: "
+               "no converter hook and no image of the scanner")
+        if _mrs_missing(run, row):
+            why += f" ({MISSING_HOOK_MESSAGE})"
+        run.no_image[out.key] = why
+        run.res.warnings.append(f"{out.relpath}: {why}")
+
+
 def _check_options(run: "_Run", raw: Path, rows: Dict[Tuple[str, ...], Row]) -> None:
     """Refuse options a scan cannot use, before anything is written; warn about those brkraw leaves out."""
     problems = []
@@ -1281,7 +1326,7 @@ def _check_options(run: "_Run", raw: Path, rows: Dict[Tuple[str, ...], Row]) -> 
             continue
         row = rows.get(item.output.key)
         values = run.options.of(row) if row is not None else {}
-        if row is None or not (values or row.part):
+        if row is None or row.uid in run.no_image or not (values or row.part):
             continue
         try:
             loader = run.loader(raw, row.key[0])
@@ -1317,7 +1362,7 @@ def _name_preflight(run: "_Run", rows: Dict[Tuple[str, ...], Row]) -> List[Tuple
     for item in run.res.items:
         out = item.output
         row = rows.get(out.key) if out is not None else None
-        if out is None or row is None or not row.rule or item.status not in ("new", "changed"):
+        if out is None or row is None or not row.rule or item.status not in ("new", "changed") or out.key in run.no_image:
             continue
         found.append((row.number, out.relpath, [row.rule], out.key))
         run.res.incomplete.append({"path": out.relpath, "missing": [row.rule], "key": list(out.key), "rule": True})
@@ -1429,7 +1474,7 @@ def _preflight(run: _Run, raw: Path, rows: Dict[Tuple[str, ...], Row]) -> List[T
         if item.status not in ("new", "changed") or out is None:
             continue
         row = rows.get(out.key)
-        if row is None:
+        if row is None or out.key in run.no_image:
             continue
         try:
             info, splan = _scan_plan(run, raw, row)
@@ -1445,6 +1490,11 @@ def _preflight(run: _Run, raw: Path, rows: Dict[Tuple[str, ...], Row]) -> List[T
             _verify_paths(run, row, info, splan, [out], False)
         if not run.keep_site_fields:
             site.update(_site_fields_left_out(run, row, info, splan))
+        if (row.datatype == "func" and _plan_sidecar(splan, row, run.schema).get("RepetitionTime") is None
+                and lacks_npro(run.loader(raw, row.key[0]), int(row.key[1]))):
+            run.res.warnings.append(
+                f"{out.relpath}: RepetitionTime left out: the method file of scan {row.key[1]} has no NPro, "
+                "and the TR of one spoke is not the TR of a volume")
         if out.kind != "standard":
             continue
         sidecar = _plan_sidecar(splan, row, run.schema)
@@ -1526,7 +1576,7 @@ def _mrs_preflight(run: _Run, rows: Dict[Tuple[str, ...], Row]) -> List[Tuple[in
         if item.status not in ("new", "changed") or out is None:
             continue
         row = rows.get(out.key)
-        if row is None or not _mrs_missing(run, row):
+        if row is None or out.key in run.no_image or not _mrs_missing(run, row):
             continue
         missing = [MISSING_HOOK_MESSAGE]
         run.nodata.add(out.relpath)
@@ -1543,7 +1593,7 @@ def _reference_preflight(run: _Run, raw: Path, rows: Dict[Tuple[str, ...], Row])
         if out is None:
             continue
         row = rows.get(out.key)
-        if row is None or not row.embedded or run.mrs_hook is False:
+        if row is None or out.key in run.no_image or not row.embedded or run.mrs_hook is False:
             continue
         try:
             stored = stored_reference(

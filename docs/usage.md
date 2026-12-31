@@ -167,6 +167,7 @@ on which the row starts; the header is line 1), then `N rows checked: E errors, 
 | `SHEET` | Datasheet (`.csv` or `.tsv`). |
 | `--schema PATH` | BIDS schema path (default: the installed schema). |
 | `--template TPL` | A name/path template in use (repeatable). Custom columns not referenced as `{bids.<name>}` in any template are reported as unused (warning). |
+| `--raw-root DIR` | Also check against the scans in this folder; writes nothing. |
 | `--no-hook-overlays` | Ignore schema overlays of installed hooks. |
 
 Checks: Convert is empty, `yes` or `no`; row keys are unique; sidecar cells
@@ -181,10 +182,13 @@ A quoted cell that spans several lines moves the following rows down by those
 lines, so `row N` always matches the line in a text editor; it is not a count
 of records (before 0.1.1 it was).
 
-`check` reads only the datasheet and the schema, not the raw data. A
-DataType/scan mismatch or a missing stored reference is therefore not found by
-`check`; the `convert` preflight finds it (see "Scan and DataType guard" and
-"Water reference").
+Without `--raw-root`, `check` reads only the datasheet and the schema, not the
+raw data. A DataType/scan mismatch or a missing stored reference is therefore
+not found by `check` then; the `convert` preflight finds it (see "Scan and
+DataType guard" and "Water reference").
+
+With `--raw-root`, `check` also does a dry run of `convert` over the scans and
+prints what it finds, warnings and incomplete outputs included.
 
 ### convert
 
@@ -216,6 +220,11 @@ and you answer `y` (overwrite), `n` (skip), `a` (overwrite all remaining), `s`
 
 A datasheet with check errors stops the run before anything is written; every
 problem is printed to stderr and the exit code is 1.
+
+A converter hook that brkraw finds for the scan converts it; without one the
+scanner's image is converted. A scan with neither (raw data only and no hook)
+is left out: `convert` warns, lists the output as `skipped` with the reason
+(`no converter hook and no image of the scanner`) and converts the others.
 
 What it writes (an existing `dataset_description.json` or `README` is kept
 unless the mode is `overwrite`, apart from the given keys described under
@@ -627,8 +636,8 @@ the schema does not define for the datatype is not written by default.
 | `InstitutionName` | visu_pars `VisuInstitution` | |
 | `SequenceName` | visu_pars `VisuAcquisitionProtocol`, fallback acqp `ACQ_protocol_name` | |
 | `PulseSequenceDetails` | acqp `PULPROG` without brackets and `.ppg` | |
-| `EchoTime` | visu_pars `VisuAcqEchoTime` (several echoes stay a list) | s |
-| `RepetitionTime` | visu_pars `VisuAcqRepetitionTime`, first element | s |
+| `EchoTime` | visu_pars `VisuAcqEchoTime` (several echoes stay a list); left out when 0, no value is invented | s |
+| `RepetitionTime` | visu_pars `VisuAcqRepetitionTime`, first element (images with one volume keep this TR of the sequence); func SORDINO and ZTE series with more than one volume: method `NPro` x `PVM_RepetitionTime` (old scans: `RepetitionTime`), left out with a warning without `NPro` | s |
 | `FlipAngle` | visu_pars `VisuAcqFlipAngle`, first element | degrees |
 | `InversionTime` | visu_pars `VisuAcqInversionTime`, only when present and above 0 | s |
 | `PartialFourier` | visu_pars `VisuAcqPartialFourier`: fraction acquired (product of the elements is the reduction factor, so 1.6 gives 0.625); omitted when all 1 | fraction |

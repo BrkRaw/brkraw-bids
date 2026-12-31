@@ -15,8 +15,14 @@ def _s(text):
     return f"( {max(len(text) + 1, 16)} )\n<{text}>"
 
 
+def _merged(params):
+    return [(key, value) for key, value in dict(params).items() if value is not None]
+
+
 def make_study(root, scans):
-    """Write a study; ``scans`` maps scan id -> dict(method=, frames=[(group, size)], packs=, method_params=[])."""
+    """Write a study; ``scans`` maps scan id -> dict(method=, frames=[(group, size)], packs=, method_params=[], visu_params=[]).
+
+    A param replaces a default of the same name; None drops it."""
     root = Path(root)
     root.mkdir(parents=True)
     (root / "subject").write_text(_jcamp([
@@ -40,11 +46,11 @@ def make_study(root, scans):
         def each(value):
             return f"( {packs} )\n" + " ".join([str(value)] * packs)
 
-        (root / str(sid) / "method").write_text(_jcamp([
+        (root / str(sid) / "method").write_text(_jcamp(_merged([
             ("Method", f"<Bruker:{method}>"), ("PVM_EchoTime", "10"), ("PVM_RepetitionTime", "2000"),
             ("PVM_Matrix", "( 2 )\n4 4"), ("PVM_NSPacks", str(packs)), ("PVM_SPackArrNSlices", each(1)),
             ("PVM_SPackArrSliceOrient", each("axial")), ("PVM_SPackArrSliceDistance", each(1)),
-            ("PVM_SPackArrSliceGap", each(0)), ("PVM_SliceThick", "1"), *scan.get("method_params", [])]))
+            ("PVM_SPackArrSliceGap", each(0)), ("PVM_SliceThick", "1"), *scan.get("method_params", [])])))
         (root / str(sid) / "fid").write_bytes(b"\x00" * 64)
         visu = [
             ("VisuCoreDim", "2"), ("VisuCoreSize", "( 2 )\n4 4"), ("VisuCoreDimDesc", "( 2 )\nspatial spatial"),
@@ -58,7 +64,7 @@ def make_study(root, scans):
         if groups:
             desc = " ".join(f"({size}, <{name}>, <>, 0, 0)" for name, size in groups)
             visu += [("VisuFGOrderDescDim", str(len(groups))), ("VisuFGOrderDesc", f"( {len(groups)} )\n{desc}")]
-        (pdir / "visu_pars").write_text(_jcamp(visu))
+        (pdir / "visu_pars").write_text(_jcamp(_merged([*visu, *scan.get("visu_params", [])])))
         (pdir / "reco").write_text(_jcamp([("RECO_size", "( 2 )\n4 4")]))
         (pdir / "2dseq").write_bytes(struct.pack(f"<{16 * count}h", *range(16 * count)))
     return root
