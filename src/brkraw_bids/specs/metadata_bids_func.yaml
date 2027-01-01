@@ -23,10 +23,21 @@ MRAcquisitionType:
     - {file: acqp, key: ACQ_dim}
   transform: acquisition_type
 
-# method PVM_DummyScans; written also when 0.
+# method PVM_DummyScans; written also when 0. It counts volumes, except for a
+# SORDINO or ZTE scan (Method), where it counts spokes: there it is divided by
+# NPro (spokes per volume), and omitted when that is no whole number or NPro is
+# absent (0 dummies stay 0).
 NumberOfVolumesDiscardedByScanner:
-  sources:
-    - {file: method, key: PVM_DummyScans}
+  inputs:
+    value:
+      sources:
+        - {file: method, key: PVM_DummyScans}
+    method:
+      sources:
+        - {file: method, key: Method}
+    npro:
+      sources:
+        - {file: method, key: NPro}
   transform: dummy_scans
 
 # method PVM_EpiNShots.

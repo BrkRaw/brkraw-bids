@@ -8,6 +8,7 @@ is then to be omitted by the consumer (never guessed).
 
 from __future__ import annotations
 
+import logging
 import math
 import re
 
@@ -222,12 +223,30 @@ def number_of_shots(value):
     return int(round(number))
 
 
-def dummy_scans(value):
-    """PVM_DummyScans as int; 0 is kept."""
+def dummy_scans(value, method=None, npro=None):
+    """Discarded volumes from PVM_DummyScans as int; 0 is kept.
+
+    A SORDINO or ZTE scan counts dummies in spokes: PVM_DummyScans / NPro, None when that is no
+    whole number or NPro is not there to tell.
+    """
     number = _first_float(value)
     if number is None or number < 0:
         return None
-    return int(round(number))
+    if number == 0 or not _counts_spokes(method):
+        return int(round(number))
+    spokes = _first_float(npro)
+    if spokes is not None and spokes > 0 and number % spokes == 0:
+        return int(number // spokes)
+    logging.getLogger("brkraw_bids").warning(
+        "NumberOfVolumesDiscardedByScanner left out: %g dummy spokes with NPro %s make no whole number of volumes",
+        number, "absent" if spokes is None else f"{spokes:g}")
+    return None
+
+
+def _counts_spokes(method):
+    """Whether the method is SORDINO or ZTE, whose scan counters run in spokes."""
+    name = (strip_bruker_string(method) or "").lower()
+    return "sordino" in name or "zte" in name
 
 
 def task_name(task):
@@ -337,9 +356,8 @@ def series_repetition_time(value, method, repetitions, npro, spoke_tr, old_spoke
     ``value`` (the TR of the sequence) is kept for other methods and for one volume. None without
     NPro: the spoke TR is never the TR of a series.
     """
-    name = (strip_bruker_string(method) or "").lower()
     volumes = _first_float(repetitions)
-    if ("sordino" not in name and "zte" not in name) or volumes is None or volumes <= 1:
+    if not _counts_spokes(method) or volumes is None or volumes <= 1:
         return value
     spokes = _first_float(npro)
     if spokes is None or spokes <= 0:

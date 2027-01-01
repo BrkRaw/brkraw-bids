@@ -337,3 +337,63 @@ def test_other_repetition_times_stay(tmp_path, sch, scan, row, rel, written):
     res = env.run(allow_incomplete=True)
     assert env.side(rel)["RepetitionTime"] == written
     assert not any("NPro" in w for w in res.warnings)
+
+
+# ---------------------------------------------------------------- dummy volumes of a series
+
+DUMMIES = "NumberOfVolumesDiscardedByScanner"
+
+
+def dummies(count, method=SORDINO, npro="3200"):
+    scan = series(method, npro=npro)
+    scan["method_params"].append(("PVM_DummyScans", count))
+    return scan
+
+
+@pytest.mark.parametrize("method,count,npro,written", [
+    (SORDINO, "32000", "3200", 10),
+    ("ZTE", "32000", "3200", 10),
+    ("Sordino_X", "3200", "3200", 1),
+    (SORDINO, "0", "3200", 0),
+    (SORDINO, "0", None, 0),
+    ("ZTE", "8000", "3200", None),
+    (SORDINO, "24000", "3200", None),
+    (SORDINO, "24999", "3200", None),
+    (SORDINO, "32000", None, None),
+    (SORDINO, "32000", "0", None),
+    ("EPI", "2", "3200", 2),
+    ("EPI", "2", None, 2),
+    ("EPI", "0", "3200", 0),
+    ("EPI", None, "3200", None),
+])
+def test_dummy_volumes(tmp_path, sch, method, count, npro, written):
+    env = Env(tmp_path, sch, {2: dummies(count, method, npro)}, [BOLD])
+    env.run(allow_incomplete=True)
+    for found in (env.side(BOLD_REL).get(DUMMIES), env.published("func", 2).get(DUMMIES)):
+        assert found == written and type(found) is type(written)
+
+
+def test_dummy_volumes_with_a_hook_spec_as_the_base(tmp_path, sch, monkeypatch):
+    hook_spec(tmp_path, monkeypatch)
+    env = Env(tmp_path, sch, {2: dummies("32000")}, [BOLD])
+    env.run(sidecar_only=True)
+    assert env.side(BOLD_REL)[DUMMIES] == 10
+
+
+def test_a_hook_rule_for_dummy_volumes_is_kept(tmp_path, sch, monkeypatch):
+    path = tmp_path / "hook_spec.yaml"
+    path.write_text(yaml.safe_dump({
+        "__meta__": {"name": "h", "version": "1", "description": "d", "category": "metadata_spec"},
+        DUMMIES: {"sources": [{"file": "method", "key": "PVM_DummyScans"}]},
+    }))
+    monkeypatch.setattr(convert_module, "hook_files", lambda schema: ([], [path]))
+    env = Env(tmp_path, sch, {2: dummies("32000")}, [BOLD])
+    env.run(sidecar_only=True)
+    assert env.side(BOLD_REL)[DUMMIES] == 32000
+
+
+def test_typed_dummy_volumes_are_written(tmp_path, sch):
+    env = Env(tmp_path, sch, {2: dummies("32000")}, [BOLD])
+    env.sheet.write_text(HEAD.rstrip("\n") + f",sidecar:{DUMMIES}\ns,{BOLD},7\n")
+    env.run(allow_incomplete=True)
+    assert str(env.side(BOLD_REL)[DUMMIES]) == "7"
